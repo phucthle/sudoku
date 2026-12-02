@@ -1,0 +1,499 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Sudoku</title>
+<meta name="theme-color" content="#f4f6fa">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
+<meta name="apple-mobile-web-app-title" content="Sudoku">
+<link rel="icon" href="./favicon.ico" sizes="any">
+<link rel="icon" type="image/png" href="./icon-192.png">
+<link rel="apple-touch-icon" sizes="180x180" href="./apple-touch-icon.png">
+<link rel="manifest" href="./manifest.webmanifest">
+<style>
+    * { box-sizing: border-box; }
+    body {
+        margin: 0;
+        min-height: 100vh;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        gap: 16px;
+        background: #f4f6fa;
+        font-family: Arial, Helvetica, sans-serif;
+    }
+    #board {
+        display: grid;
+        grid-template-columns: repeat(9, 1fr);
+        width: min(92vw, 468px);
+        aspect-ratio: 1 / 1;
+        background: #fff;
+        border: 3px solid #2b3a55;
+    }
+    .cell {
+        width: 100%;
+        height: 100%;
+        min-width: 0;
+        padding: 0;
+        border: 1px solid #c3cbdb;
+        border-radius: 0;
+        background: #fff;
+        text-align: center;
+        font-size: clamp(18px, 5.5vw, 28px);
+        color: #1b2437;
+        caret-color: transparent;
+        outline: none;
+    }
+    .cell:nth-child(9n + 3), .cell:nth-child(9n + 6) { border-right: 3px solid #2b3a55; }
+    .cell:nth-child(n + 19):nth-child(-n + 27),
+    .cell:nth-child(n + 46):nth-child(-n + 54) { border-bottom: 3px solid #2b3a55; }
+    .cell:focus { background: #cfe5fb; }
+    .cell.solved { color: #1a73e8; }
+    .cell.conflict { background: #fde0e0; }
+    #actions { display: flex; gap: 12px; }
+    #actions button {
+        padding: 12px 36px;
+        font-size: 18px;
+        font-weight: bold;
+        color: #fff;
+        background: #1a73e8;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+    }
+    #actions button:hover { background: #1558b0; }
+    #actions button:disabled { background: #9db9e0; cursor: default; }
+    #load-btn { background: #5f6b7e !important; }
+    #load-btn:hover { background: #454f5f !important; }
+    #load-btn:disabled { background: #aab2bf !important; }
+    #message { min-height: 20px; font-size: 15px; color: #c62828; }
+    #message.info { color: #2e7d32; }
+    body.dragging #board { outline: 3px dashed #1a73e8; }
+</style>
+</head>
+<body>
+    <div id="board"></div>
+    <div id="actions">
+        <button id="load-btn" type="button">Tải hình</button>
+        <button id="solve-btn" type="button">Giải</button>
+    </div>
+    <input id="file-input" type="file" accept="image/*" hidden>
+    <div id="message"></div>
+
+<script>
+document.addEventListener('DOMContentLoaded', function () {
+    'use strict';
+
+    const board = document.getElementById('board');
+    const solveBtn = document.getElementById('solve-btn');
+    const message = document.getElementById('message');
+
+    board.insertAdjacentHTML('afterbegin', Array.from({ length: 81 }, function (_, i) {
+        return '<input class="cell" type="text" inputmode="numeric" maxlength="1" autocomplete="off" data-index="' + i + '">';
+    }).join(''));
+
+    const cells = Array.from(board.querySelectorAll('.cell'));
+
+    const loadBtn = document.getElementById('load-btn');
+    const fileInput = document.getElementById('file-input');
+
+    function showMessage(text, isInfo) {
+        message.textContent = text;
+        message.classList.toggle('info', !!isInfo);
+    }
+
+    function clearMarks() {
+        cells.forEach(function (c) { c.classList.remove('conflict'); });
+        showMessage('');
+    }
+
+    function readGrid() {
+        return cells.map(function (c) { return c.value ? parseInt(c.value, 10) : 0; });
+    }
+
+    function findConflicts(grid) {
+        const bad = new Set();
+        for (let i = 0; i < 81; i++) {
+            if (!grid[i]) continue;
+            const r = Math.floor(i / 9), c = i % 9;
+            for (let j = 0; j < 81; j++) {
+                if (j === i || grid[j] !== grid[i]) continue;
+                const rj = Math.floor(j / 9), cj = j % 9;
+                const sameBox = Math.floor(r / 3) === Math.floor(rj / 3) && Math.floor(c / 3) === Math.floor(cj / 3);
+                if (r === rj || c === cj || sameBox) { bad.add(i); bad.add(j); }
+            }
+        }
+        return bad;
+    }
+
+    function solve(grid) {
+        const rows = new Array(9).fill(0);
+        const cols = new Array(9).fill(0);
+        const boxes = new Array(9).fill(0);
+        const boxOf = function (i) { return Math.floor(i / 27) * 3 + Math.floor((i % 9) / 3); };
+
+        for (let i = 0; i < 81; i++) {
+            if (!grid[i]) continue;
+            const bit = 1 << grid[i];
+            rows[Math.floor(i / 9)] |= bit;
+            cols[i % 9] |= bit;
+            boxes[boxOf(i)] |= bit;
+        }
+
+        function popcount(x) {
+            let n = 0;
+            while (x) { x &= x - 1; n++; }
+            return n;
+        }
+
+        function search() {
+            let best = -1, bestMask = 0, bestCount = 10;
+            for (let i = 0; i < 81; i++) {
+                if (grid[i]) continue;
+                const used = rows[Math.floor(i / 9)] | cols[i % 9] | boxes[boxOf(i)];
+                const free = ~used & 0x3FE;
+                const n = popcount(free);
+                if (n === 0) return false;
+                if (n < bestCount) {
+                    best = i; bestMask = free; bestCount = n;
+                    if (n === 1) break;
+                }
+            }
+            if (best === -1) return true;
+
+            const r = Math.floor(best / 9), c = best % 9, b = boxOf(best);
+            for (let v = 1; v <= 9; v++) {
+                const bit = 1 << v;
+                if (!(bestMask & bit)) continue;
+                grid[best] = v;
+                rows[r] |= bit; cols[c] |= bit; boxes[b] |= bit;
+                if (search()) return true;
+                grid[best] = 0;
+                rows[r] &= ~bit; cols[c] &= ~bit; boxes[b] &= ~bit;
+            }
+            return false;
+        }
+
+        return search();
+    }
+
+    function onSolve() {
+        clearMarks();
+        const original = readGrid();
+        const conflicts = findConflicts(original);
+        if (conflicts.size > 0) {
+            conflicts.forEach(function (i) { cells[i].classList.add('conflict'); });
+            showMessage('Đề bài bị trùng số.');
+            return;
+        }
+
+        const grid = original.slice();
+        if (!solve(grid)) {
+            showMessage('Không có lời giải.');
+            return;
+        }
+
+        cells.forEach(function (c, i) {
+            if (!original[i]) {
+                c.value = grid[i];
+                c.classList.add('solved');
+            }
+        });
+    }
+
+    cells.forEach(function (cell) {
+        cell.addEventListener('input', function () {
+            cell.value = cell.value.replace(/[^1-9]/g, '').slice(0, 1);
+            cell.classList.remove('solved');
+            clearMarks();
+        });
+
+        cell.addEventListener('focus', function () { cell.select(); });
+
+        cell.addEventListener('keydown', function (e) {
+            const i = parseInt(cell.dataset.index, 10);
+            const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -9, ArrowDown: 9 }[e.key];
+            if (move !== undefined) {
+                const target = cells[i + move];
+                const wrapsRow = Math.abs(move) === 1 && Math.floor((i + move) / 9) !== Math.floor(i / 9);
+                if (target && !wrapsRow) target.focus();
+                e.preventDefault();
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                onSolve();
+            }
+        });
+    });
+
+    solveBtn.addEventListener('click', onSolve);
+
+    /* ---------- Nhận diện số từ hình ảnh (canvas, không thư viện) ---------- */
+    const TW = 16, TH = 24;
+    const MAX_SIDE = 1800;
+    let templates = null;
+
+    function normalizeMask(mask, w, h) {
+        let x0 = w, y0 = h, x1 = -1, y1 = -1;
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                if (!mask[y * w + x]) continue;
+                if (x < x0) x0 = x;
+                if (x > x1) x1 = x;
+                if (y < y0) y0 = y;
+                if (y > y1) y1 = y;
+            }
+        }
+        if (x1 < 0) return null;
+        const bw = x1 - x0 + 1, bh = y1 - y0 + 1;
+        let s = TH / bh;
+        if (bw * s > TW) s = TW / bw;
+        const ox = (TW - bw * s) / 2, oy = (TH - bh * s) / 2;
+        const out = new Float32Array(TW * TH);
+        for (let ty = 0; ty < TH; ty++) {
+            for (let tx = 0; tx < TW; tx++) {
+                const sx0 = x0 + (tx - ox) / s, sx1 = x0 + (tx + 1 - ox) / s;
+                const sy0 = y0 + (ty - oy) / s, sy1 = y0 + (ty + 1 - oy) / s;
+                let sum = 0;
+                for (let y = Math.floor(sy0); y < Math.ceil(sy1); y++) {
+                    if (y < y0 || y > y1) continue;
+                    const wy = Math.min(y + 1, sy1) - Math.max(y, sy0);
+                    for (let x = Math.floor(sx0); x < Math.ceil(sx1); x++) {
+                        if (x < x0 || x > x1) continue;
+                        const wx = Math.min(x + 1, sx1) - Math.max(x, sx0);
+                        if (mask[y * w + x]) sum += wx * wy;
+                    }
+                }
+                out[ty * TW + tx] = sum / ((sx1 - sx0) * (sy1 - sy0));
+            }
+        }
+        return out;
+    }
+
+    function buildTemplates() {
+        const fonts = ['Arial', 'Helvetica', 'Segoe UI', 'Roboto', 'Verdana', 'Tahoma', 'Lato', 'DejaVu Sans', 'sans-serif', 'system-ui', 'Georgia', 'Times New Roman', 'serif'];
+        const weights = ['300', '400', '600', '700'];
+        const canvas = document.createElement('canvas');
+        canvas.width = canvas.height = 160;
+        const ctx = canvas.getContext('2d', { willReadFrequently: true });
+        const list = [];
+        fonts.forEach(function (font) {
+            weights.forEach(function (weight) {
+                for (let d = 1; d <= 9; d++) {
+                    ctx.fillStyle = '#fff';
+                    ctx.fillRect(0, 0, 160, 160);
+                    ctx.fillStyle = '#000';
+                    ctx.font = weight + ' 100px "' + font + '", sans-serif';
+                    if (font === 'sans-serif' || font === 'serif' || font === 'system-ui') {
+                        ctx.font = weight + ' 100px ' + font;
+                    }
+                    ctx.textBaseline = 'alphabetic';
+                    ctx.fillText(String(d), 30, 125);
+                    const px = ctx.getImageData(0, 0, 160, 160).data;
+                    const mask = new Uint8Array(160 * 160);
+                    for (let i = 0; i < mask.length; i++) mask[i] = px[i * 4] < 128 ? 1 : 0;
+                    const feat = normalizeMask(mask, 160, 160);
+                    if (feat) list.push({ digit: d, feat: feat });
+                }
+            });
+        });
+        return list;
+    }
+
+    function classify(feat) {
+        let best = 0, bestDist = Infinity;
+        templates.forEach(function (t) {
+            let dist = 0;
+            for (let i = 0; i < feat.length; i++) {
+                const diff = feat[i] - t.feat[i];
+                dist += diff * diff;
+            }
+            if (dist < bestDist) { bestDist = dist; best = t.digit; }
+        });
+        return best;
+    }
+
+    function loadImageData(file) {
+        return new Promise(function (resolve, reject) {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = function () {
+                const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+                const w = Math.max(1, Math.round(img.naturalWidth * scale));
+                const h = Math.max(1, Math.round(img.naturalHeight * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, w, h);
+                ctx.drawImage(img, 0, 0, w, h);
+                URL.revokeObjectURL(url);
+                resolve(ctx.getImageData(0, 0, w, h));
+            };
+            img.onerror = function () {
+                URL.revokeObjectURL(url);
+                reject(new Error('Không đọc được file hình.'));
+            };
+            img.src = url;
+        });
+    }
+
+    function toGray(imageData) {
+        const d = imageData.data;
+        const gray = new Uint8Array(imageData.width * imageData.height);
+        for (let i = 0; i < gray.length; i++) {
+            gray[i] = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000;
+        }
+        return gray;
+    }
+
+    function findSpan(profile, total) {
+        const max = Math.max.apply(null, profile);
+        if (max < total * 0.5) return null;
+        let first = -1, last = -1;
+        profile.forEach(function (v, i) {
+            if (v >= max * 0.6) {
+                if (first < 0) first = i;
+                last = i;
+            }
+        });
+        if (last - first + 1 < profile.length * 0.5) return null;
+        return [first, last + 1];
+    }
+
+    function detectGrid(gray, w, h) {
+        const colProfile = new Array(w).fill(0);
+        const rowProfile = new Array(h).fill(0);
+        for (let y = 0; y < h; y++) {
+            for (let x = 0; x < w; x++) {
+                if (gray[y * w + x] < 140) { colProfile[x]++; rowProfile[y]++; }
+            }
+        }
+        const xs = findSpan(colProfile, h);
+        const ys = findSpan(rowProfile, w);
+        if (xs && ys) {
+            const ratio = (xs[1] - xs[0]) / (ys[1] - ys[0]);
+            if (ratio > 0.85 && ratio < 1.18) {
+                return { x0: xs[0], y0: ys[0], cw: (xs[1] - xs[0]) / 9, ch: (ys[1] - ys[0]) / 9 };
+            }
+        }
+        return { x0: 0, y0: 0, cw: w / 9, ch: h / 9 };
+    }
+
+    function recognizeCell(gray, w, grid, r, c) {
+        const sx = grid.x0 + c * grid.cw, sy = grid.y0 + r * grid.ch;
+        const ix = Math.round(grid.cw * 0.12), iy = Math.round(grid.ch * 0.12);
+        const xa = Math.round(sx) + ix, xb = Math.round(sx + grid.cw) - ix;
+        const ya = Math.round(sy) + iy, yb = Math.round(sy + grid.ch) - iy;
+        const cw = xb - xa, ch = yb - ya;
+        if (cw < 4 || ch < 4) return 0;
+
+        const values = new Uint8Array(cw * ch);
+        for (let y = 0; y < ch; y++) {
+            for (let x = 0; x < cw; x++) values[y * cw + x] = gray[(ya + y) * w + xa + x];
+        }
+        const bg = Array.from(values).sort(function (a, b) { return a - b; })[values.length >> 1];
+        const thr = Math.min(bg - 60, 150);
+        const mask = new Uint8Array(cw * ch);
+        for (let i = 0; i < mask.length; i++) mask[i] = values[i] < thr ? 1 : 0;
+
+        const visited = new Uint8Array(cw * ch);
+        const kept = new Uint8Array(cw * ch);
+        const minArea = Math.max(6, Math.round(grid.cw * grid.ch * 0.003));
+        for (let start = 0; start < mask.length; start++) {
+            if (!mask[start] || visited[start]) continue;
+            const stack = [start];
+            const comp = [];
+            let touchesEdge = false;
+            visited[start] = 1;
+            while (stack.length) {
+                const p = stack.pop();
+                comp.push(p);
+                const px = p % cw, py = (p - px) / cw;
+                if (px === 0 || py === 0 || px === cw - 1 || py === ch - 1) touchesEdge = true;
+                for (let dy = -1; dy <= 1; dy++) {
+                    for (let dx = -1; dx <= 1; dx++) {
+                        const nx = px + dx, ny = py + dy;
+                        if (nx < 0 || ny < 0 || nx >= cw || ny >= ch) continue;
+                        const q = ny * cw + nx;
+                        if (mask[q] && !visited[q]) { visited[q] = 1; stack.push(q); }
+                    }
+                }
+            }
+            if (touchesEdge || comp.length < minArea) continue;
+            comp.forEach(function (p) { kept[p] = 1; });
+        }
+
+        let minY = ch, maxY = -1;
+        for (let y = 0; y < ch; y++) {
+            for (let x = 0; x < cw; x++) {
+                if (kept[y * cw + x]) { if (y < minY) minY = y; if (y > maxY) maxY = y; }
+            }
+        }
+        if (maxY < 0 || (maxY - minY + 1) < grid.ch * 0.3) return 0;
+        const feat = normalizeMask(kept, cw, ch);
+        return feat ? classify(feat) : 0;
+    }
+
+    async function loadImage(file) {
+        if (!file || file.type.indexOf('image/') !== 0) {
+            showMessage('File không phải là hình ảnh.');
+            return;
+        }
+        loadBtn.disabled = true;
+        solveBtn.disabled = true;
+        showMessage('Đang đọc hình...', true);
+        try {
+            await new Promise(function (resolve) { setTimeout(resolve, 20); });
+            if (!templates) templates = buildTemplates();
+            const imageData = await loadImageData(file);
+            const gray = toGray(imageData);
+            const grid = detectGrid(gray, imageData.width, imageData.height);
+            let count = 0;
+            cells.forEach(function (cell, i) {
+                const digit = recognizeCell(gray, imageData.width, grid, Math.floor(i / 9), i % 9);
+                cell.value = digit ? String(digit) : '';
+                cell.classList.remove('solved', 'conflict');
+                if (digit) count++;
+            });
+            showMessage('Đã nhận ' + count + ' số. Hãy kiểm tra lại rồi bấm Giải.', true);
+        } catch (err) {
+            showMessage(err.message || 'Không đọc được hình.');
+        } finally {
+            loadBtn.disabled = false;
+            solveBtn.disabled = false;
+        }
+    }
+
+    loadBtn.addEventListener('click', function () { fileInput.click(); });
+    fileInput.addEventListener('change', function () {
+        loadImage(fileInput.files[0]);
+        fileInput.value = '';
+    });
+
+    document.addEventListener('paste', function (e) {
+        const items = Array.from(e.clipboardData ? e.clipboardData.items : []);
+        const item = items.find(function (it) { return it.type.indexOf('image/') === 0; });
+        if (item) loadImage(item.getAsFile());
+    });
+
+    document.addEventListener('dragover', function (e) {
+        e.preventDefault();
+        document.body.classList.add('dragging');
+    });
+    document.addEventListener('dragleave', function () {
+        document.body.classList.remove('dragging');
+    });
+    document.addEventListener('drop', function (e) {
+        e.preventDefault();
+        document.body.classList.remove('dragging');
+        if (e.dataTransfer.files.length) loadImage(e.dataTransfer.files[0]);
+    });
+});
+</script>
+</body>
+</html>
