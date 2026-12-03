@@ -1113,7 +1113,6 @@
         const summaryEl = document.getElementById('killer-summary');
         const loadBtn = document.getElementById('killer-load-btn');
         const solveBtn = document.getElementById('killer-solve-btn');
-        const clearBtn = document.getElementById('killer-clear-btn');
         const fileInput = document.getElementById('killer-file-input');
 
         const modeDigitBtn = document.getElementById('killer-mode-digit');
@@ -1122,7 +1121,6 @@
         const splitBtn = document.getElementById('killer-split-btn');
         const sumInput = document.getElementById('killer-sum-input');
         const applySumBtn = document.getElementById('killer-apply-sum-btn');
-        const resetCagesBtn = document.getElementById('killer-reset-cages-btn');
 
         let cages = createInitialCages();
         let cellToCage = new Int16Array(81);
@@ -1450,22 +1448,6 @@
                 e.preventDefault();
                 applySumToActiveCage();
             }
-        });
-        resetCagesBtn.addEventListener('click', function () {
-            cages = createInitialCages();
-            selectedCells.clear();
-            clearMarks();
-            renderCages();
-            showMessage('Đã đặt lại 81 lồng đơn.', true);
-        });
-
-        clearBtn.addEventListener('click', function () {
-            inputs.forEach(function (inp) {
-                inp.value = '';
-                inp.classList.remove('solved');
-            });
-            clearMarks();
-            showMessage('Đã xóa các số trên bảng.', true);
         });
 
         solveBtn.addEventListener('click', onSolve);

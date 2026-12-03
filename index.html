@@ -273,8 +273,6 @@
     .killer-actions button:disabled { background: #9db9e0; cursor: default; }
     #killer-load-btn { background: #5f6b7e; }
     #killer-load-btn:hover { background: #454f5f; }
-    #killer-clear-btn { background: #7a8599; }
-    #killer-clear-btn:hover { background: #5f6b7e; }
     #killer-message { min-height: 20px; font-size: 14px; color: #c62828; text-align: center; }
     #killer-message.info { color: #2e7d32; }
 
@@ -291,6 +289,7 @@
         border: 1px solid #d2dae7;
         border-radius: 10px;
         padding: 12px 14px;
+        min-width: 0;
     }
     .chess-config {
         display: flex;
@@ -332,6 +331,9 @@
         background: #f4f6fa;
         color: #1b2437;
         cursor: pointer;
+        -webkit-appearance: none;
+        appearance: none;
+        touch-action: manipulation;
     }
     .chess-btn:hover { background: #e6ecf5; }
     .chess-btn:disabled { opacity: 0.5; cursor: default; }
@@ -343,6 +345,11 @@
         font-size: 15px;
     }
     .chess-btn.primary:hover { background: #1558b0; }
+    .chess-btn.primary.is-replay {
+        background: #b45309;
+        border-color: #b45309;
+    }
+    .chess-btn.primary.is-replay:hover { background: #92400e; }
     .chess-main {
         display: grid;
         grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
@@ -350,7 +357,20 @@
         align-items: start;
     }
     @media (max-width: 780px) {
-        .chess-main { grid-template-columns: 1fr; }
+        .chess-main { grid-template-columns: minmax(0, 1fr); }
+    }
+    @media (max-width: 780px), (pointer: coarse) {
+        .chess-field input[type="number"] {
+            font-size: 16px;
+            min-height: 36px;
+        }
+        .chess-btn {
+            min-height: 36px;
+        }
+        .chess-tool-btn {
+            min-width: 40px;
+            height: 40px;
+        }
     }
     .chess-palette {
         display: flex;
@@ -371,6 +391,9 @@
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        -webkit-appearance: none;
+        appearance: none;
+        touch-action: manipulation;
     }
     .chess-tool-btn.white-piece {
         color: #fff;
@@ -379,44 +402,32 @@
     }
     .chess-tool-btn.black-piece { color: #1b2437; }
     .chess-tool-btn.tool-block,
-    .chess-tool-btn.tool-erase {
+    .chess-tool-btn.tool-erase,
+    .chess-tool-btn.tool-action {
         font-size: 12px;
         font-weight: bold;
         color: #2b3a55;
     }
     .chess-tool-btn.tool-block { background: #eceff4; }
+    .chess-tool-btn.tool-action { background: #f4f6fa; }
+    .chess-tool-btn:disabled { opacity: 0.45; cursor: default; }
     .chess-tool-btn.is-active {
         border-color: #1a73e8;
         outline: 2px solid #1a73e8;
         background: #e8f1fd;
     }
-    .chess-hint {
-        font-size: 12px;
-        color: #5f6b7e;
-        margin-bottom: 10px;
-    }
-    .chess-edit-banner {
-        display: flex;
-        align-items: center;
-        justify-content: space-between;
-        gap: 8px;
-        background: #fff8e1;
-        border: 1px solid #f2d06b;
-        color: #6d4c00;
-        padding: 7px 10px;
-        border-radius: 6px;
-        font-size: 13px;
-        margin-bottom: 10px;
-    }
     .chess-grid-wrap {
         overflow-x: auto;
+        overscroll-behavior-x: contain;
+        -webkit-overflow-scrolling: touch;
         display: flex;
-        justify-content: center;
+        max-width: 100%;
     }
     .chess-grid {
         display: grid;
         gap: 0;
         user-select: none;
+        margin-inline: auto;
     }
     .chess-axis-label {
         display: flex;
@@ -428,6 +439,8 @@
         padding: 2px;
     }
     .chess-square {
+        width: 100%;
+        min-width: 0;
         aspect-ratio: 1 / 1;
         border: 1px solid rgba(43, 58, 85, 0.25);
         padding: 0;
@@ -436,6 +449,9 @@
         justify-content: center;
         cursor: pointer;
         position: relative;
+        -webkit-appearance: none;
+        appearance: none;
+        touch-action: manipulation;
     }
     .chess-square.light { background: #f0d9b5; }
     .chess-square.dark { background: #b58863; }
@@ -593,13 +609,11 @@
                     <input id="killer-sum-input" type="number" min="1" max="45" inputmode="numeric" autocomplete="off">
                     <button type="button" id="killer-apply-sum-btn" class="killer-btn">Đặt</button>
                 </span>
-                <button type="button" id="killer-reset-cages-btn" class="killer-btn">Đặt lại lồng</button>
             </div>
             <div id="killer-summary"></div>
             <div class="killer-actions">
                 <button id="killer-load-btn" type="button">Tải hình</button>
                 <button id="killer-solve-btn" type="button">Giải</button>
-                <button id="killer-clear-btn" type="button">Xóa số</button>
             </div>
             <input id="killer-file-input" type="file" accept="image/*" hidden>
             <div id="killer-message"></div>
@@ -630,20 +644,14 @@
                 <span class="chess-field">
                     <label for="chess-max-moves">Số nước chiếu bí:</label>
                     <input id="chess-max-moves" type="number" min="1" max="8" value="2">
-                    <span class="chess-radio-group">
-                        <label><input type="radio" name="chess-mode" value="lte" checked> &le; N</label>
-                        <label><input type="radio" name="chess-mode" value="exact"> Đúng N</label>
-                    </span>
                 </span>
             </div>
 
             <div class="chess-main">
                 <div class="chess-card">
-                    <div id="chess-palette" class="chess-palette"></div>
-                    <div class="chess-hint">Chọn quân hoặc "Cấm ô" rồi bấm vào bàn cờ (bấm lại cùng quân để xóa). Tốt đi 1 ô, không phong cấp, không nhập thành/bắt tốt qua đường.</div>
-                    <div id="chess-edit-banner" class="chess-edit-banner" hidden>
-                        <span>Đang xem lại lời giải</span>
-                        <button type="button" id="chess-exit-replay-btn" class="chess-btn">Quay lại chỉnh sửa</button>
+                    <div id="chess-palette" class="chess-palette">
+                        <button type="button" id="chess-undo-btn" class="chess-tool-btn tool-action" title="Hoàn tác (Ctrl+Z)" disabled>&#8617; Undo</button>
+                        <button type="button" id="chess-redo-btn" class="chess-tool-btn tool-action" title="Làm lại (Ctrl+Y)" disabled>&#8618; Redo</button>
                     </div>
                     <div id="chess-board-host"></div>
                     <div class="chess-solve-row">
