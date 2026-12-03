@@ -3,7 +3,7 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-<title>Sudoku</title>
+<title>Sudoku &amp; Chess Solver</title>
 <meta name="theme-color" content="#f4f6fa">
 <meta name="apple-mobile-web-app-capable" content="yes">
 <meta name="mobile-web-app-capable" content="yes">
@@ -15,17 +15,66 @@
 <link rel="manifest" href="./manifest.webmanifest">
 <style>
     * { box-sizing: border-box; }
+    [hidden] { display: none !important; }
     body {
         margin: 0;
         min-height: 100vh;
+        padding: 16px 12px 28px;
         display: flex;
         flex-direction: column;
         align-items: center;
-        justify-content: center;
+        justify-content: flex-start;
         gap: 16px;
         background: #f4f6fa;
         font-family: Arial, Helvetica, sans-serif;
+        color: #1b2437;
     }
+
+    /* ---------- Top Mode Tabs ---------- */
+    .app-tablist {
+        display: flex;
+        align-items: center;
+        gap: 4px;
+        background: #e4e9f2;
+        padding: 4px;
+        border-radius: 10px;
+        border: 1px solid #cbd3e2;
+        overflow-x: auto;
+        max-width: 100%;
+    }
+    .app-tab {
+        position: relative;
+        flex: none;
+        padding: 9px 24px;
+        font-size: 15px;
+        font-weight: bold;
+        color: #4a5568;
+        background: transparent;
+        border: none;
+        border-radius: 7px;
+        cursor: pointer;
+    }
+    .app-tab:hover { color: #1b2437; }
+    .app-tab[aria-selected="true"] {
+        background: #fff;
+        color: #1a73e8;
+    }
+    .app-tab[aria-selected="true"]::after {
+        content: "";
+        position: absolute;
+        inset: auto 12px 2px;
+        border-block-end: 3px solid #1a73e8;
+        border-radius: 2px;
+    }
+    .app-panel { width: 100%; }
+    .sudoku-wrap {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 16px;
+    }
+
+    /* ---------- Sudoku Styles ---------- */
     #board {
         display: grid;
         grid-template-columns: repeat(9, 1fr);
@@ -72,21 +121,596 @@
     #load-btn:disabled { background: #aab2bf !important; }
     #message { min-height: 20px; font-size: 15px; color: #c62828; }
     #message.info { color: #2e7d32; }
-    body.dragging #board { outline: 3px dashed #1a73e8; }
+    body.dragging #board,
+    body.dragging #killer-board { outline: 3px dashed #1a73e8; }
+
+    /* ---------- Killer Sudoku Styles ---------- */
+    .killer-wrap {
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 12px;
+        width: min(96vw, 540px);
+        margin: 0 auto;
+    }
+    #killer-board {
+        display: grid;
+        grid-template-columns: repeat(9, 1fr);
+        width: min(92vw, 468px);
+        aspect-ratio: 1 / 1;
+        background: #fff;
+        border: 3px solid #2b3a55;
+        user-select: none;
+    }
+    .k-cell {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        min-width: 0;
+        border: 1px solid #c3cbdb;
+        background: #fff;
+    }
+    .k-cell:nth-child(9n + 3), .k-cell:nth-child(9n + 6) { border-right: 3px solid #2b3a55; }
+    .k-cell:nth-child(n + 19):nth-child(-n + 27),
+    .k-cell:nth-child(n + 46):nth-child(-n + 54) { border-bottom: 3px solid #2b3a55; }
+    .k-cell.is-cage-active { background: #eef5fe; }
+    .k-cell.is-selected { background: #cfe5fb; }
+    .k-cell.conflict { background: #fde0e0; }
+    .k-cage-box {
+        position: absolute;
+        inset: 2px;
+        pointer-events: none;
+        border: 0 solid transparent;
+    }
+    .k-cage-box.wall-t { border-top: 1.5px dashed #5d6a80; }
+    .k-cage-box.wall-r { border-right: 1.5px dashed #5d6a80; }
+    .k-cage-box.wall-b { border-bottom: 1.5px dashed #5d6a80; }
+    .k-cage-box.wall-l { border-left: 1.5px dashed #5d6a80; }
+    .k-cage-box:not(.wall-t) { top: -1px; }
+    .k-cage-box:not(.wall-r) { right: -1px; }
+    .k-cage-box:not(.wall-b) { bottom: -1px; }
+    .k-cage-box:not(.wall-l) { left: -1px; }
+    .k-sum {
+        position: absolute;
+        top: 2px;
+        left: 3px;
+        font-size: clamp(8px, 2.2vw, 11px);
+        font-weight: bold;
+        line-height: 1;
+        color: #1b2437;
+        background: rgba(255, 255, 255, 0.85);
+        padding: 0 1px;
+        pointer-events: none;
+        z-index: 2;
+    }
+    .k-cell.is-selected .k-sum { background: rgba(207, 229, 251, 0.9); }
+    .k-cell.conflict .k-sum { background: rgba(253, 224, 224, 0.9); }
+    .k-input {
+        width: 100%;
+        height: 100%;
+        padding: 10% 0 0;
+        border: none;
+        background: transparent;
+        text-align: center;
+        font-size: clamp(16px, 5vw, 25px);
+        color: #1b2437;
+        caret-color: transparent;
+        outline: none;
+        position: relative;
+        z-index: 1;
+    }
+    .k-input:focus { background: rgba(207, 229, 251, 0.55); }
+    .k-input.solved { color: #1a73e8; }
+    #killer-board.is-cage-mode .k-input {
+        pointer-events: none;
+        cursor: pointer;
+    }
+    .killer-toolbar {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 6px;
+        width: 100%;
+        background: #fff;
+        border: 1px solid #d2dae7;
+        border-radius: 10px;
+        padding: 8px 10px;
+        font-size: 13px;
+    }
+    .killer-btn {
+        padding: 6px 10px;
+        font-size: 13px;
+        font-weight: bold;
+        border: 1px solid #b8c2d4;
+        border-radius: 6px;
+        background: #f4f6fa;
+        color: #1b2437;
+        cursor: pointer;
+    }
+    .killer-btn:hover { background: #e6ecf5; }
+    .killer-btn.is-active {
+        background: #1a73e8;
+        border-color: #1a73e8;
+        color: #fff;
+    }
+    .killer-sum-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+    }
+    #killer-sum-input {
+        width: 54px;
+        padding: 5px 6px;
+        border: 1px solid #b8c2d4;
+        border-radius: 6px;
+        font-size: 13px;
+        text-align: center;
+    }
+    #killer-summary {
+        font-size: 13px;
+        font-weight: bold;
+        color: #8a5300;
+    }
+    #killer-summary.is-valid { color: #2e7d32; }
+    .killer-actions {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: center;
+        gap: 10px;
+    }
+    .killer-actions button {
+        padding: 11px 24px;
+        font-size: 16px;
+        font-weight: bold;
+        color: #fff;
+        background: #1a73e8;
+        border: none;
+        border-radius: 8px;
+        cursor: pointer;
+    }
+    .killer-actions button:hover { background: #1558b0; }
+    .killer-actions button:disabled { background: #9db9e0; cursor: default; }
+    #killer-load-btn { background: #5f6b7e; }
+    #killer-load-btn:hover { background: #454f5f; }
+    #killer-clear-btn { background: #7a8599; }
+    #killer-clear-btn:hover { background: #5f6b7e; }
+    #killer-message { min-height: 20px; font-size: 14px; color: #c62828; text-align: center; }
+    #killer-message.info { color: #2e7d32; }
+
+    /* ---------- Chess Mate Solver Styles ---------- */
+    .chess-wrap {
+        width: min(100%, 960px);
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+    }
+    .chess-card {
+        background: #fff;
+        border: 1px solid #d2dae7;
+        border-radius: 10px;
+        padding: 12px 14px;
+    }
+    .chess-config {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 14px;
+        font-size: 14px;
+    }
+    .chess-field {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .chess-field input[type="number"] {
+        width: 56px;
+        padding: 5px 6px;
+        border: 1px solid #b8c2d4;
+        border-radius: 6px;
+        font-size: 14px;
+        text-align: center;
+    }
+    .chess-radio-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 10px;
+    }
+    .chess-radio-group label {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        cursor: pointer;
+    }
+    .chess-btn {
+        padding: 7px 12px;
+        font-size: 13px;
+        font-weight: bold;
+        border: 1px solid #b8c2d4;
+        border-radius: 6px;
+        background: #f4f6fa;
+        color: #1b2437;
+        cursor: pointer;
+    }
+    .chess-btn:hover { background: #e6ecf5; }
+    .chess-btn:disabled { opacity: 0.5; cursor: default; }
+    .chess-btn.primary {
+        background: #1a73e8;
+        border-color: #1a73e8;
+        color: #fff;
+        padding: 10px 18px;
+        font-size: 15px;
+    }
+    .chess-btn.primary:hover { background: #1558b0; }
+    .chess-main {
+        display: grid;
+        grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
+        gap: 14px;
+        align-items: start;
+    }
+    @media (max-width: 780px) {
+        .chess-main { grid-template-columns: 1fr; }
+    }
+    .chess-palette {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 10px;
+    }
+    .chess-tool-btn {
+        min-width: 38px;
+        height: 36px;
+        padding: 0 8px;
+        border: 1px solid #c3cbdb;
+        border-radius: 6px;
+        background: #f8fafc;
+        font-size: 21px;
+        line-height: 1;
+        cursor: pointer;
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .chess-tool-btn.white-piece {
+        color: #fff;
+        text-shadow: 0 0 2px #1b2437, 0 0 2px #1b2437, 0 1px 2px #1b2437;
+        background: #d9e1ee;
+    }
+    .chess-tool-btn.black-piece { color: #1b2437; }
+    .chess-tool-btn.tool-block,
+    .chess-tool-btn.tool-erase {
+        font-size: 12px;
+        font-weight: bold;
+        color: #2b3a55;
+    }
+    .chess-tool-btn.tool-block { background: #eceff4; }
+    .chess-tool-btn.is-active {
+        border-color: #1a73e8;
+        outline: 2px solid #1a73e8;
+        background: #e8f1fd;
+    }
+    .chess-hint {
+        font-size: 12px;
+        color: #5f6b7e;
+        margin-bottom: 10px;
+    }
+    .chess-edit-banner {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 8px;
+        background: #fff8e1;
+        border: 1px solid #f2d06b;
+        color: #6d4c00;
+        padding: 7px 10px;
+        border-radius: 6px;
+        font-size: 13px;
+        margin-bottom: 10px;
+    }
+    .chess-grid-wrap {
+        overflow-x: auto;
+        display: flex;
+        justify-content: center;
+    }
+    .chess-grid {
+        display: grid;
+        gap: 0;
+        user-select: none;
+    }
+    .chess-axis-label {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        font-size: 12px;
+        font-weight: bold;
+        color: #5f6b7e;
+        padding: 2px;
+    }
+    .chess-square {
+        aspect-ratio: 1 / 1;
+        border: 1px solid rgba(43, 58, 85, 0.25);
+        padding: 0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        cursor: pointer;
+        position: relative;
+    }
+    .chess-square.light { background: #f0d9b5; }
+    .chess-square.dark { background: #b58863; }
+    .chess-square.is-blocked {
+        background: repeating-linear-gradient(
+            -45deg,
+            #3b4454,
+            #3b4454 5px,
+            #262d38 5px,
+            #262d38 10px
+        );
+        border-color: #1b2437;
+    }
+    .chess-square.is-last-move {
+        box-shadow: inset 0 0 0 3px #1a73e8;
+    }
+    .chess-piece {
+        font-size: clamp(22px, 5vw, 32px);
+        line-height: 1;
+        pointer-events: none;
+    }
+    .chess-piece.is-white {
+        color: #ffffff;
+        text-shadow:
+            -1px -1px 0 #1f2937,
+             1px -1px 0 #1f2937,
+            -1px  1px 0 #1f2937,
+             1px  1px 0 #1f2937,
+             0    2px 3px rgba(0, 0, 0, 0.45);
+    }
+    .chess-piece.is-black {
+        color: #171d26;
+        text-shadow: 0 1px 0 rgba(255, 255, 255, 0.25);
+    }
+    .chess-solve-row {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px;
+        margin-top: 12px;
+    }
+    .chess-status {
+        min-height: 20px;
+        font-size: 14px;
+        font-weight: bold;
+    }
+    .chess-status.info { color: #2e7d32; }
+    .chess-status.error { color: #c62828; }
+    .chess-replay-bar {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 10px;
+    }
+    .chess-sol-tabs {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        margin-bottom: 10px;
+    }
+    .chess-sol-pill {
+        padding: 5px 10px;
+        font-size: 13px;
+        border: 1px solid #b8c2d4;
+        border-radius: 16px;
+        background: #f4f6fa;
+        cursor: pointer;
+    }
+    .chess-sol-pill.is-active {
+        background: #1a73e8;
+        border-color: #1a73e8;
+        color: #fff;
+        font-weight: bold;
+    }
+    .chess-tree {
+        max-height: 360px;
+        overflow: auto;
+        border: 1px solid #e1e6f0;
+        border-radius: 8px;
+        padding: 8px;
+        background: #fafbfd;
+        font-size: 13px;
+    }
+    .chess-tree-empty { color: #5f6b7e; padding: 8px; }
+    .chess-tree-list {
+        list-style: none;
+        margin: 4px 0 4px 14px;
+        padding-left: 10px;
+        border-left: 1px dashed #c3cbdb;
+    }
+    .chess-tree-list.is-root {
+        margin: 0;
+        padding-left: 0;
+        border-left: none;
+    }
+    .chess-tree-item { margin: 3px 0; }
+    .chess-node-btn {
+        border: 1px solid transparent;
+        background: transparent;
+        padding: 3px 7px;
+        border-radius: 5px;
+        cursor: pointer;
+        font-size: 13px;
+        text-align: left;
+        color: #1b2437;
+    }
+    .chess-node-btn:hover { background: #e8f1fd; }
+    .chess-node-btn.is-on-path {
+        background: #eef4fd;
+        border-color: #bfd7fb;
+    }
+    .chess-node-btn.is-current {
+        background: #1a73e8;
+        color: #fff;
+        font-weight: bold;
+    }
+    .chess-node-btn.is-mate { font-weight: bold; color: #b71c1c; }
+    .chess-node-btn.is-current.is-mate { color: #fff; }
+    .chess-stats {
+        margin-top: 8px;
+        font-size: 12px;
+        color: #5f6b7e;
+    }
 </style>
 </head>
 <body>
-    <div id="board"></div>
-    <div id="actions">
-        <button id="load-btn" type="button">Tải hình</button>
-        <button id="solve-btn" type="button">Giải</button>
+    <div class="app-tablist" role="tablist" aria-label="Chế độ giải">
+        <button type="button" role="tab" class="app-tab" id="tab-btn-sudoku" aria-selected="true" tabindex="0">Sudoku</button>
+        <button type="button" role="tab" class="app-tab" id="tab-btn-killer" aria-selected="false" tabindex="-1">Killer</button>
+        <button type="button" role="tab" class="app-tab" id="tab-btn-chess" aria-selected="false" tabindex="-1">Chess</button>
     </div>
-    <input id="file-input" type="file" accept="image/*" hidden>
-    <div id="message"></div>
+
+    <section id="panel-sudoku" class="app-panel" role="tabpanel" aria-labelledby="tab-btn-sudoku">
+        <div class="sudoku-wrap">
+            <div id="board"></div>
+            <div id="actions">
+                <button id="load-btn" type="button">Tải hình</button>
+                <button id="solve-btn" type="button">Giải</button>
+            </div>
+            <input id="file-input" type="file" accept="image/*" hidden>
+            <div id="message"></div>
+        </div>
+    </section>
+
+    <section id="panel-killer" class="app-panel" role="tabpanel" aria-labelledby="tab-btn-killer" hidden>
+        <div class="killer-wrap">
+            <div id="killer-board"></div>
+            <div class="killer-toolbar">
+                <button type="button" id="killer-mode-digit" class="killer-btn is-active" aria-pressed="true">Nhập số</button>
+                <button type="button" id="killer-mode-cage" class="killer-btn" aria-pressed="false">Chọn lồng</button>
+                <button type="button" id="killer-merge-btn" class="killer-btn">Gộp lồng</button>
+                <button type="button" id="killer-split-btn" class="killer-btn">Tách ô</button>
+                <span class="killer-sum-group">
+                    <label for="killer-sum-input">Tổng:</label>
+                    <input id="killer-sum-input" type="number" min="1" max="45" inputmode="numeric" autocomplete="off">
+                    <button type="button" id="killer-apply-sum-btn" class="killer-btn">Đặt</button>
+                </span>
+                <button type="button" id="killer-reset-cages-btn" class="killer-btn">Đặt lại lồng</button>
+            </div>
+            <div id="killer-summary"></div>
+            <div class="killer-actions">
+                <button id="killer-load-btn" type="button">Tải hình</button>
+                <button id="killer-solve-btn" type="button">Giải</button>
+                <button id="killer-clear-btn" type="button">Xóa số</button>
+            </div>
+            <input id="killer-file-input" type="file" accept="image/*" hidden>
+            <div id="killer-message"></div>
+        </div>
+    </section>
+
+    <section id="panel-chess" class="app-panel" role="tabpanel" aria-labelledby="tab-btn-chess" hidden>
+        <div class="chess-wrap">
+            <div class="chess-card chess-config">
+                <span class="chess-field">
+                    <label for="chess-rows">Hàng</label>
+                    <input id="chess-rows" type="number" min="2" max="10" value="6">
+                </span>
+                <span class="chess-field">
+                    <label for="chess-cols">Cột</label>
+                    <input id="chess-cols" type="number" min="2" max="10" value="5">
+                </span>
+                <button type="button" id="chess-resize-btn" class="chess-btn">Tạo lưới</button>
+                <button type="button" id="chess-sample-btn" class="chess-btn">Mẫu 6×5</button>
+                <button type="button" id="chess-clear-btn" class="chess-btn">Xóa hết</button>
+                <span class="chess-field">
+                    <span>Đi trước:</span>
+                    <span class="chess-radio-group">
+                        <label><input type="radio" name="chess-turn" value="w" checked> Trắng</label>
+                        <label><input type="radio" name="chess-turn" value="b"> Đen</label>
+                    </span>
+                </span>
+                <span class="chess-field">
+                    <label for="chess-max-moves">Số nước chiếu bí:</label>
+                    <input id="chess-max-moves" type="number" min="1" max="8" value="2">
+                    <span class="chess-radio-group">
+                        <label><input type="radio" name="chess-mode" value="lte" checked> &le; N</label>
+                        <label><input type="radio" name="chess-mode" value="exact"> Đúng N</label>
+                    </span>
+                </span>
+            </div>
+
+            <div class="chess-main">
+                <div class="chess-card">
+                    <div id="chess-palette" class="chess-palette"></div>
+                    <div class="chess-hint">Chọn quân hoặc "Cấm ô" rồi bấm vào bàn cờ (bấm lại cùng quân để xóa). Tốt đi 1 ô, không phong cấp, không nhập thành/bắt tốt qua đường.</div>
+                    <div id="chess-edit-banner" class="chess-edit-banner" hidden>
+                        <span>Đang xem lại lời giải</span>
+                        <button type="button" id="chess-exit-replay-btn" class="chess-btn">Quay lại chỉnh sửa</button>
+                    </div>
+                    <div id="chess-board-host"></div>
+                    <div class="chess-solve-row">
+                        <button type="button" id="chess-solve-btn" class="chess-btn primary">Tìm nước chiếu bí</button>
+                        <div id="chess-status" class="chess-status"></div>
+                    </div>
+                </div>
+
+                <div class="chess-card">
+                    <div id="chess-replay-bar" class="chess-replay-bar" hidden>
+                        <button type="button" id="chess-step-first" class="chess-btn">|&lt; Đầu</button>
+                        <button type="button" id="chess-step-prev" class="chess-btn">&lt; Lùi</button>
+                        <button type="button" id="chess-step-next" class="chess-btn">Tiến &gt;</button>
+                        <button type="button" id="chess-step-last" class="chess-btn">Cuối &gt;|</button>
+                    </div>
+                    <div id="chess-solution-tabs" class="chess-sol-tabs"></div>
+                    <div id="chess-tree" class="chess-tree"></div>
+                    <div id="chess-stats" class="chess-stats"></div>
+                </div>
+            </div>
+        </div>
+    </section>
 
 <script>
 document.addEventListener('DOMContentLoaded', function () {
     'use strict';
+
+    const tabSudoku = document.getElementById('tab-btn-sudoku');
+    const tabKiller = document.getElementById('tab-btn-killer');
+    const tabChess = document.getElementById('tab-btn-chess');
+    const panelSudoku = document.getElementById('panel-sudoku');
+    const panelKiller = document.getElementById('panel-killer');
+    const panelChess = document.getElementById('panel-chess');
+    const tabEntries = [
+        { btn: tabSudoku, panel: panelSudoku },
+        { btn: tabKiller, panel: panelKiller },
+        { btn: tabChess, panel: panelChess }
+    ];
+    const tabButtons = tabEntries.map(function (entry) { return entry.btn; });
+
+    function activateTab(selectedBtn, moveFocus) {
+        tabEntries.forEach(function (entry) {
+            const active = entry.btn === selectedBtn;
+            entry.btn.setAttribute('aria-selected', active ? 'true' : 'false');
+            entry.btn.tabIndex = active ? 0 : -1;
+            entry.panel.hidden = !active;
+        });
+        selectedBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+        if (moveFocus) selectedBtn.focus();
+    }
+
+    tabButtons.forEach(function (btn, idx) {
+        btn.addEventListener('click', function () { activateTab(btn, false); });
+        btn.addEventListener('keydown', function (e) {
+            if (e.key === 'ArrowRight' || e.key === 'ArrowLeft') {
+                const next = tabButtons[(idx + (e.key === 'ArrowRight' ? 1 : -1) + tabButtons.length) % tabButtons.length];
+                activateTab(next, true);
+                e.preventDefault();
+            } else if (e.key === 'Home') {
+                activateTab(tabButtons[0], true);
+                e.preventDefault();
+            } else if (e.key === 'End') {
+                activateTab(tabButtons[tabButtons.length - 1], true);
+                e.preventDefault();
+            }
+        });
+    });
 
     const board = document.getElementById('board');
     const solveBtn = document.getElementById('solve-btn');
@@ -475,13 +1099,22 @@ document.addEventListener('DOMContentLoaded', function () {
         fileInput.value = '';
     });
 
+    function handleDroppedImage(file) {
+        if (!panelSudoku.hidden) loadImage(file);
+        else if (!panelKiller.hidden) {
+            panelKiller.dispatchEvent(new CustomEvent('killer:loadimage', { detail: file }));
+        }
+    }
+
     document.addEventListener('paste', function (e) {
+        if (panelSudoku.hidden && panelKiller.hidden) return;
         const items = Array.from(e.clipboardData ? e.clipboardData.items : []);
         const item = items.find(function (it) { return it.type.indexOf('image/') === 0; });
-        if (item) loadImage(item.getAsFile());
+        if (item) handleDroppedImage(item.getAsFile());
     });
 
     document.addEventListener('dragover', function (e) {
+        if (panelSudoku.hidden && panelKiller.hidden) return;
         e.preventDefault();
         document.body.classList.add('dragging');
     });
@@ -489,11 +1122,15 @@ document.addEventListener('DOMContentLoaded', function () {
         document.body.classList.remove('dragging');
     });
     document.addEventListener('drop', function (e) {
+        if (panelSudoku.hidden && panelKiller.hidden) return;
         e.preventDefault();
         document.body.classList.remove('dragging');
-        if (e.dataTransfer.files.length) loadImage(e.dataTransfer.files[0]);
+        if (e.dataTransfer.files.length) handleDroppedImage(e.dataTransfer.files[0]);
     });
 });
 </script>
+<script src="./killer-solver.js"></script>
+<script src="./chess-solver.js"></script>
+<script src="./pwa-updater.js"></script>
 </body>
 </html>
