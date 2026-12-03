@@ -239,6 +239,17 @@
         align-items: center;
         gap: 4px;
     }
+    .killer-secondary-group {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    @media (max-width: 640px) {
+        .killer-secondary-group {
+            flex-basis: 100%;
+            justify-content: center;
+        }
+    }
     #killer-sum-input {
         width: 54px;
         padding: 5px 6px;
@@ -542,6 +553,7 @@
         display: flex;
         flex-wrap: wrap;
         align-items: center;
+        justify-content: space-between;
         gap: 10px;
         margin-top: 12px;
     }
@@ -566,9 +578,6 @@
         margin-bottom: 10px;
     }
     @media (max-width: 640px) {
-        .chess-solve-row {
-            justify-content: space-between;
-        }
         .chess-replay-bar {
             justify-content: center;
         }
@@ -667,14 +676,16 @@
         <div class="killer-wrap">
             <div id="killer-board"></div>
             <div class="killer-toolbar">
-                <button type="button" id="killer-mode-digit" class="killer-btn is-active" aria-pressed="true">Nhập số</button>
                 <button type="button" id="killer-mode-cage" class="killer-btn" aria-pressed="false">Chọn lồng</button>
                 <button type="button" id="killer-merge-btn" class="killer-btn">Gộp lồng</button>
-                <button type="button" id="killer-split-btn" class="killer-btn">Tách ô</button>
                 <span class="killer-sum-group">
                     <label for="killer-sum-input">Tổng:</label>
                     <input id="killer-sum-input" type="number" min="1" max="45" inputmode="numeric" autocomplete="off">
                     <button type="button" id="killer-apply-sum-btn" class="killer-btn">Đặt</button>
+                </span>
+                <span class="killer-secondary-group">
+                    <button type="button" id="killer-mode-digit" class="killer-btn is-active" aria-pressed="true">Nhập số</button>
+                    <button type="button" id="killer-split-btn" class="killer-btn">Tách ô</button>
                 </span>
             </div>
             <div id="killer-summary"></div>
