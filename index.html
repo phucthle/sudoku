@@ -295,8 +295,60 @@
         display: flex;
         flex-wrap: wrap;
         align-items: center;
+        justify-content: space-between;
         gap: 10px 14px;
         font-size: 14px;
+    }
+    .chess-config-row {
+        display: contents;
+    }
+    .chess-config-size {
+        display: inline-flex;
+        flex-wrap: wrap;
+        align-items: center;
+        gap: 10px 12px;
+    }
+    @media (max-width: 640px) {
+        .chess-card.chess-config {
+            padding: 10px 10px;
+        }
+        .chess-config {
+            flex-direction: column;
+            align-items: stretch;
+            gap: 8px;
+            font-size: 12.5px;
+        }
+        .chess-config-row {
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            width: 100%;
+            gap: 6px;
+        }
+        .chess-config-size {
+            flex: 1;
+            min-width: 0;
+            gap: 6px;
+        }
+        #chess-resize-btn {
+            margin-inline-start: auto;
+        }
+        .chess-config .chess-field {
+            gap: 4px;
+        }
+        .chess-config .chess-radio-group {
+            gap: 6px;
+        }
+        .chess-config .chess-field input[type="number"] {
+            width: clamp(48px, 12.5vw, 56px);
+            padding: 4px 2px;
+            min-height: 34px;
+        }
+        .chess-config .chess-btn {
+            padding: 6px 8px;
+            font-size: 12px;
+            min-height: 34px;
+        }
     }
     .chess-field {
         display: inline-flex;
@@ -493,10 +545,17 @@
         gap: 10px;
         margin-top: 12px;
     }
+    .chess-solve-row .chess-btn:not(.primary) {
+        padding: 10px 16px;
+        font-size: 14px;
+    }
     .chess-status {
-        min-height: 20px;
+        margin-bottom: 10px;
         font-size: 14px;
         font-weight: bold;
+    }
+    .chess-status:empty {
+        display: none;
     }
     .chess-status.info { color: #2e7d32; }
     .chess-status.error { color: #c62828; }
@@ -505,6 +564,14 @@
         flex-wrap: wrap;
         gap: 6px;
         margin-bottom: 10px;
+    }
+    @media (max-width: 640px) {
+        .chess-solve-row {
+            justify-content: space-between;
+        }
+        .chess-replay-bar {
+            justify-content: center;
+        }
     }
     .chess-sol-tabs {
         display: flex;
@@ -623,28 +690,33 @@
     <section id="panel-chess" class="app-panel" role="tabpanel" aria-labelledby="tab-btn-chess" hidden>
         <div class="chess-wrap">
             <div class="chess-card chess-config">
-                <span class="chess-field">
-                    <label for="chess-rows">Hàng</label>
-                    <input id="chess-rows" type="number" min="2" max="10" value="6">
-                </span>
-                <span class="chess-field">
-                    <label for="chess-cols">Cột</label>
-                    <input id="chess-cols" type="number" min="2" max="10" value="5">
-                </span>
-                <button type="button" id="chess-resize-btn" class="chess-btn">Tạo lưới</button>
-                <button type="button" id="chess-sample-btn" class="chess-btn">Mẫu 6×5</button>
-                <button type="button" id="chess-clear-btn" class="chess-btn">Xóa hết</button>
-                <span class="chess-field">
-                    <span>Đi trước:</span>
-                    <span class="chess-radio-group">
-                        <label><input type="radio" name="chess-turn" value="w" checked> Trắng</label>
-                        <label><input type="radio" name="chess-turn" value="b"> Đen</label>
+                <div class="chess-config-row">
+                    <div class="chess-config-size">
+                        <span class="chess-field">
+                            <label for="chess-rows">Hàng</label>
+                            <input id="chess-rows" type="number" min="2" max="10" value="6">
+                        </span>
+                        <span class="chess-field">
+                            <label for="chess-cols">Cột</label>
+                            <input id="chess-cols" type="number" min="2" max="10" value="5">
+                        </span>
+                        <button type="button" id="chess-resize-btn" class="chess-btn">Tạo lưới</button>
+                    </div>
+                    <button type="button" id="chess-sample-btn" class="chess-btn">Mẫu 6×5</button>
+                </div>
+                <div class="chess-config-row">
+                    <span class="chess-field">
+                        <span>Đi trước:</span>
+                        <span class="chess-radio-group">
+                            <label><input type="radio" name="chess-turn" value="w" checked> Trắng</label>
+                            <label><input type="radio" name="chess-turn" value="b"> Đen</label>
+                        </span>
                     </span>
-                </span>
-                <span class="chess-field">
-                    <label for="chess-max-moves">Số nước chiếu bí:</label>
-                    <input id="chess-max-moves" type="number" min="1" max="8" value="2">
-                </span>
+                    <span class="chess-field">
+                        <label for="chess-max-moves">Số nước chiếu bí:</label>
+                        <input id="chess-max-moves" type="number" min="1" max="8" aria-invalid="false">
+                    </span>
+                </div>
             </div>
 
             <div class="chess-main">
@@ -656,11 +728,12 @@
                     <div id="chess-board-host"></div>
                     <div class="chess-solve-row">
                         <button type="button" id="chess-solve-btn" class="chess-btn primary">Tìm nước chiếu bí</button>
-                        <div id="chess-status" class="chess-status"></div>
+                        <button type="button" id="chess-clear-btn" class="chess-btn">Xóa hết</button>
                     </div>
                 </div>
 
                 <div class="chess-card">
+                    <div id="chess-status" class="chess-status" role="status" aria-live="polite"></div>
                     <div id="chess-replay-bar" class="chess-replay-bar" hidden>
                         <button type="button" id="chess-step-first" class="chess-btn">|&lt; Đầu</button>
                         <button type="button" id="chess-step-prev" class="chess-btn">&lt; Lùi</button>

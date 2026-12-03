@@ -603,7 +603,11 @@
         const stepLastBtn = document.getElementById('chess-step-last');
 
         const MAX_HISTORY = 100;
-        let state = createSample6x5();
+        const initRows = Math.max(2, Math.min(10, parseInt(rowsInput.value, 10) || 6));
+        const initCols = Math.max(2, Math.min(10, parseInt(colsInput.value, 10) || 5));
+        rowsInput.value = String(initRows);
+        colsInput.value = String(initCols);
+        let state = createState(initRows, initCols, [], []);
         let activeTool = 'wQ';
         let replaySnapshot = null;
         let currentResult = null;
@@ -982,6 +986,9 @@
 
         if (undoBtn) undoBtn.addEventListener('click', performUndo);
         if (redoBtn) redoBtn.addEventListener('click', performRedo);
+        maxMovesInput.addEventListener('input', function () {
+            maxMovesInput.setAttribute('aria-invalid', 'false');
+        });
 
         document.addEventListener('keydown', function (e) {
             if (panel.hidden) return;
@@ -1008,7 +1015,16 @@
                 setStatus('Đã quay lại chế độ chỉnh sửa bàn cờ.', 'info');
                 return;
             }
-            const maxMoves = Math.max(1, Math.min(8, parseInt(maxMovesInput.value, 10) || 2));
+            const rawMaxMoves = maxMovesInput.value.trim();
+            const parsedMaxMoves = Number(rawMaxMoves);
+            if (!rawMaxMoves || !Number.isInteger(parsedMaxMoves) || parsedMaxMoves < 1 || parsedMaxMoves > 8) {
+                maxMovesInput.setAttribute('aria-invalid', 'true');
+                setStatus('Vui lòng nhập số nước chiếu bí (từ 1 đến 8).', 'error');
+                maxMovesInput.focus();
+                return;
+            }
+            maxMovesInput.setAttribute('aria-invalid', 'false');
+            const maxMoves = parsedMaxMoves;
             maxMovesInput.value = String(maxMoves);
             const side = getSideToMove();
 
