@@ -5,6 +5,9 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Sudoku</title>
 <meta name="theme-color" content="#f4f6fa">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Sudoku">
 <link rel="icon" href="./favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="./icon-192.png">
@@ -44,8 +47,6 @@
         color: #1b2437;
         caret-color: transparent;
         outline: none;
-        -webkit-user-select: text;
-        user-select: text;
     }
     .cell:nth-child(9n + 3), .cell:nth-child(9n + 6) { border-right: 3px solid #2b3a55; }
     .cell:nth-child(n + 19):nth-child(-n + 27),
@@ -92,7 +93,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const message = document.getElementById('message');
 
     board.insertAdjacentHTML('afterbegin', Array.from({ length: 81 }, function (_, i) {
-        return '<input class="cell" type="text" inputmode="numeric" autocomplete="off" data-index="' + i + '">';
+        return '<input class="cell" type="text" inputmode="numeric" maxlength="1" autocomplete="off" data-index="' + i + '">';
     }).join(''));
 
     const cells = Array.from(board.querySelectorAll('.cell'));
@@ -205,32 +206,13 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     cells.forEach(function (cell) {
-        function handleCellDigitChange() {
+        cell.addEventListener('input', function () {
+            cell.value = cell.value.replace(/[^1-9]/g, '').slice(0, 1);
             cell.classList.remove('solved');
             clearMarks();
-        }
-
-        cell.addEventListener('beforeinput', function (e) {
-            if (e.inputType === 'insertText' || e.inputType === 'insertReplacementText') {
-                const digit = (e.data || '').replace(/[^1-9]/g, '').slice(-1);
-                e.preventDefault();
-                if (digit) {
-                    cell.value = digit;
-                    handleCellDigitChange();
-                }
-            }
         });
 
-        cell.addEventListener('input', function () {
-            cell.value = cell.value.replace(/[^1-9]/g, '').slice(-1);
-            handleCellDigitChange();
-        });
-
-        cell.addEventListener('focus', function () {
-            if (cell.value) {
-                try { cell.select(); } catch (_) {}
-            }
-        });
+        cell.addEventListener('focus', function () { cell.select(); });
 
         cell.addEventListener('keydown', function (e) {
             const i = parseInt(cell.dataset.index, 10);

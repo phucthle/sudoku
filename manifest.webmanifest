@@ -4,7 +4,7 @@
   "short_name": "Sudoku",
   "start_url": "./",
   "scope": "./",
-  "display": "browser",
+  "display": "standalone",
   "background_color": "#f4f6fa",
   "theme_color": "#f4f6fa",
   "icons": [
