@@ -1133,7 +1133,7 @@
             return '<div class="k-cell" data-index="' + i + '">' +
                 '<div class="k-cage-box"></div>' +
                 '<span class="k-sum"></span>' +
-                '<input class="k-input" type="text" inputmode="numeric" maxlength="1" autocomplete="off" data-index="' + i + '">' +
+                '<input class="k-input" type="text" inputmode="numeric" autocomplete="off" data-index="' + i + '">' +
                 '</div>';
         }).join(''));
 
@@ -1378,7 +1378,6 @@
             node.addEventListener('pointerdown', function (e) {
                 activeCellIdx = i;
                 if (editMode !== 'cage') {
-                    renderCages();
                     return;
                 }
                 e.preventDefault();
@@ -1412,15 +1411,33 @@
         inputs.forEach(function (inp, i) {
             inp.addEventListener('focus', function () {
                 activeCellIdx = i;
-                if (editMode === 'digit') inp.select();
+                if (editMode === 'digit' && inp.value) {
+                    try { inp.select(); } catch (_) {}
+                }
                 renderCages();
+            });
+
+            function handleKillerDigitChange() {
+                inp.classList.remove('solved');
+                clearMarks();
+            }
+
+            inp.addEventListener('beforeinput', function (e) {
+                if (editMode !== 'digit') return;
+                if (e.inputType === 'insertText' || e.inputType === 'insertReplacementText') {
+                    const digit = (e.data || '').replace(/[^1-9]/g, '').slice(-1);
+                    e.preventDefault();
+                    if (digit) {
+                        inp.value = digit;
+                        handleKillerDigitChange();
+                    }
+                }
             });
 
             inp.addEventListener('input', function () {
                 if (editMode !== 'digit') return;
-                inp.value = inp.value.replace(/[^1-9]/g, '').slice(0, 1);
-                inp.classList.remove('solved');
-                clearMarks();
+                inp.value = inp.value.replace(/[^1-9]/g, '').slice(-1);
+                handleKillerDigitChange();
             });
 
             inp.addEventListener('keydown', function (e) {

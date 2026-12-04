@@ -5,9 +5,6 @@
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <title>Sudoku &amp; Chess Solver</title>
 <meta name="theme-color" content="#f4f6fa">
-<meta name="apple-mobile-web-app-capable" content="yes">
-<meta name="mobile-web-app-capable" content="yes">
-<meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="Sudoku">
 <link rel="icon" href="./favicon.ico" sizes="any">
 <link rel="icon" type="image/png" href="./icon-192.png">
@@ -96,6 +93,8 @@
         color: #1b2437;
         caret-color: transparent;
         outline: none;
+        -webkit-user-select: text;
+        user-select: text;
     }
     .cell:nth-child(9n + 3), .cell:nth-child(9n + 6) { border-right: 3px solid #2b3a55; }
     .cell:nth-child(n + 19):nth-child(-n + 27),
@@ -198,6 +197,8 @@
         outline: none;
         position: relative;
         z-index: 1;
+        -webkit-user-select: text;
+        user-select: text;
     }
     .k-input:focus { background: rgba(207, 229, 251, 0.55); }
     .k-input.solved { color: #1a73e8; }
@@ -257,6 +258,8 @@
         border-radius: 6px;
         font-size: 13px;
         text-align: center;
+        -webkit-user-select: text;
+        user-select: text;
     }
     #killer-summary {
         font-size: 13px;
@@ -373,6 +376,8 @@
         border-radius: 6px;
         font-size: 14px;
         text-align: center;
+        -webkit-user-select: text;
+        user-select: text;
     }
     .chess-radio-group {
         display: inline-flex;
@@ -423,6 +428,7 @@
         .chess-main { grid-template-columns: minmax(0, 1fr); }
     }
     @media (max-width: 780px), (pointer: coarse) {
+        #killer-sum-input,
         .chess-field input[type="number"] {
             font-size: 16px;
             min-height: 36px;
@@ -809,7 +815,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const message = document.getElementById('message');
 
     board.insertAdjacentHTML('afterbegin', Array.from({ length: 81 }, function (_, i) {
-        return '<input class="cell" type="text" inputmode="numeric" maxlength="1" autocomplete="off" data-index="' + i + '">';
+        return '<input class="cell" type="text" inputmode="numeric" autocomplete="off" data-index="' + i + '">';
     }).join(''));
 
     const cells = Array.from(board.querySelectorAll('.cell'));
@@ -922,13 +928,32 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     cells.forEach(function (cell) {
-        cell.addEventListener('input', function () {
-            cell.value = cell.value.replace(/[^1-9]/g, '').slice(0, 1);
+        function handleCellDigitChange() {
             cell.classList.remove('solved');
             clearMarks();
+        }
+
+        cell.addEventListener('beforeinput', function (e) {
+            if (e.inputType === 'insertText' || e.inputType === 'insertReplacementText') {
+                const digit = (e.data || '').replace(/[^1-9]/g, '').slice(-1);
+                e.preventDefault();
+                if (digit) {
+                    cell.value = digit;
+                    handleCellDigitChange();
+                }
+            }
         });
 
-        cell.addEventListener('focus', function () { cell.select(); });
+        cell.addEventListener('input', function () {
+            cell.value = cell.value.replace(/[^1-9]/g, '').slice(-1);
+            handleCellDigitChange();
+        });
+
+        cell.addEventListener('focus', function () {
+            if (cell.value) {
+                try { cell.select(); } catch (_) {}
+            }
+        });
 
         cell.addEventListener('keydown', function (e) {
             const i = parseInt(cell.dataset.index, 10);
