@@ -1450,6 +1450,44 @@
             }
         });
 
+        (function setupSumInputSelectAll() {
+            let suppressMouseUp = false;
+
+            function selectAllSum() {
+                const len = sumInput.value.length;
+                if (!len) return;
+                try {
+                    sumInput.select();
+                    if (typeof sumInput.setSelectionRange === 'function') {
+                        sumInput.setSelectionRange(0, len);
+                    }
+                } catch (_) {}
+            }
+
+            sumInput.addEventListener('focus', function () {
+                suppressMouseUp = true;
+                selectAllSum();
+                setTimeout(selectAllSum, 0);
+            });
+
+            sumInput.addEventListener('mouseup', function (e) {
+                if (suppressMouseUp) {
+                    e.preventDefault();
+                    suppressMouseUp = false;
+                    selectAllSum();
+                }
+            });
+
+            sumInput.addEventListener('blur', function () {
+                suppressMouseUp = false;
+            });
+
+            sumInput.addEventListener('input', function () {
+                const cleaned = sumInput.value.replace(/[^0-9]/g, '');
+                if (sumInput.value !== cleaned) sumInput.value = cleaned;
+            });
+        })();
+
         solveBtn.addEventListener('click', onSolve);
         loadBtn.addEventListener('click', function () { fileInput.click(); });
         fileInput.addEventListener('change', function () {

@@ -258,6 +258,12 @@
         font-size: 13px;
         text-align: center;
     }
+    @media (max-width: 780px), (pointer: coarse) {
+        #killer-sum-input {
+            font-size: 16px;
+            min-height: 36px;
+        }
+    }
     #killer-summary {
         font-size: 13px;
         font-weight: bold;
@@ -329,8 +335,15 @@
             gap: 8px;
             font-size: 12.5px;
         }
+        .chess-config-actions {
+            display: inline-flex;
+            align-items: center;
+            gap: 6px;
+            flex-shrink: 0;
+        }
         .chess-config-row {
             display: flex;
+            flex-wrap: wrap;
             align-items: center;
             justify-content: space-between;
             width: 100%;
@@ -350,8 +363,8 @@
         .chess-config .chess-radio-group {
             gap: 6px;
         }
-        .chess-config .chess-field input[type="number"] {
-            width: clamp(48px, 12.5vw, 56px);
+        .chess-config .chess-field input.chess-num-input {
+            width: clamp(44px, 12vw, 54px);
             padding: 4px 2px;
             min-height: 34px;
         }
@@ -361,12 +374,17 @@
             min-height: 34px;
         }
     }
+    .chess-config-actions {
+        display: inline-flex;
+        align-items: center;
+        gap: 8px;
+    }
     .chess-field {
         display: inline-flex;
         align-items: center;
         gap: 6px;
     }
-    .chess-field input[type="number"] {
+    .chess-field input.chess-num-input {
         width: 56px;
         padding: 5px 6px;
         border: 1px solid #b8c2d4;
@@ -408,11 +426,6 @@
         font-size: 15px;
     }
     .chess-btn.primary:hover { background: #1558b0; }
-    .chess-btn.primary.is-replay {
-        background: #b45309;
-        border-color: #b45309;
-    }
-    .chess-btn.primary.is-replay:hover { background: #92400e; }
     .chess-main {
         display: grid;
         grid-template-columns: minmax(0, 1.15fr) minmax(0, 1fr);
@@ -423,7 +436,7 @@
         .chess-main { grid-template-columns: minmax(0, 1fr); }
     }
     @media (max-width: 780px), (pointer: coarse) {
-        .chess-field input[type="number"] {
+        .chess-field input.chess-num-input {
             font-size: 16px;
             min-height: 36px;
         }
@@ -440,6 +453,9 @@
         flex-wrap: wrap;
         gap: 6px;
         margin-bottom: 10px;
+    }
+    .chess-palette-row {
+        display: contents;
     }
     .chess-tool-btn {
         min-width: 38px;
@@ -478,6 +494,33 @@
         border-color: #1a73e8;
         outline: 2px solid #1a73e8;
         background: #e8f1fd;
+    }
+    @media (max-width: 640px) {
+        .chess-palette {
+            flex-direction: column;
+            flex-wrap: nowrap;
+        }
+        .chess-palette-row {
+            display: grid;
+            gap: 6px;
+            width: 100%;
+        }
+        .chess-palette-pieces {
+            grid-template-columns: repeat(6, minmax(0, 1fr));
+        }
+        .chess-palette-actions {
+            grid-template-columns: repeat(4, minmax(0, 1fr));
+        }
+        .chess-palette-row .chess-tool-btn {
+            min-width: 0;
+            width: 100%;
+            height: 40px;
+            padding: 0 4px;
+        }
+        .chess-palette-actions .chess-tool-btn {
+            font-size: 11.5px;
+            white-space: nowrap;
+        }
     }
     .chess-grid-wrap {
         overflow-x: auto;
@@ -680,7 +723,7 @@
                 <button type="button" id="killer-merge-btn" class="killer-btn">Gộp lồng</button>
                 <span class="killer-sum-group">
                     <label for="killer-sum-input">Tổng:</label>
-                    <input id="killer-sum-input" type="number" min="1" max="45" inputmode="numeric" autocomplete="off">
+                    <input id="killer-sum-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off">
                     <button type="button" id="killer-apply-sum-btn" class="killer-btn">Đặt</button>
                 </span>
                 <span class="killer-secondary-group">
@@ -704,16 +747,20 @@
                 <div class="chess-config-row">
                     <div class="chess-config-size">
                         <span class="chess-field">
-                            <label for="chess-rows">Hàng</label>
-                            <input id="chess-rows" type="number" min="2" max="10" value="6">
+                            <label for="chess-cols">Cột</label>
+                            <input id="chess-cols" class="chess-num-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" value="5">
                         </span>
                         <span class="chess-field">
-                            <label for="chess-cols">Cột</label>
-                            <input id="chess-cols" type="number" min="2" max="10" value="5">
+                            <label for="chess-rows">Hàng</label>
+                            <input id="chess-rows" class="chess-num-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="2" autocomplete="off" value="6">
                         </span>
                         <button type="button" id="chess-resize-btn" class="chess-btn">Tạo lưới</button>
                     </div>
-                    <button type="button" id="chess-sample-btn" class="chess-btn">Mẫu 6×5</button>
+                    <div class="chess-config-actions">
+                        <button type="button" id="chess-load-btn" class="chess-btn">Tải hình</button>
+                        <button type="button" id="chess-full-btn" class="chess-btn">Full</button>
+                    </div>
+                    <input id="chess-file-input" type="file" accept="image/*" hidden>
                 </div>
                 <div class="chess-config-row">
                     <span class="chess-field">
@@ -725,7 +772,7 @@
                     </span>
                     <span class="chess-field">
                         <label for="chess-max-moves">Số nước chiếu bí:</label>
-                        <input id="chess-max-moves" type="number" min="1" max="8" aria-invalid="false">
+                        <input id="chess-max-moves" class="chess-num-input" type="text" inputmode="numeric" pattern="[0-9]*" maxlength="1" autocomplete="off" aria-invalid="false">
                     </span>
                 </div>
             </div>
@@ -733,8 +780,12 @@
             <div class="chess-main">
                 <div class="chess-card">
                     <div id="chess-palette" class="chess-palette">
-                        <button type="button" id="chess-undo-btn" class="chess-tool-btn tool-action" title="Hoàn tác (Ctrl+Z)" disabled>&#8617; Undo</button>
-                        <button type="button" id="chess-redo-btn" class="chess-tool-btn tool-action" title="Làm lại (Ctrl+Y)" disabled>&#8618; Redo</button>
+                        <div id="chess-palette-black" class="chess-palette-row chess-palette-pieces"></div>
+                        <div id="chess-palette-white" class="chess-palette-row chess-palette-pieces"></div>
+                        <div id="chess-palette-actions" class="chess-palette-row chess-palette-actions">
+                            <button type="button" id="chess-undo-btn" class="chess-tool-btn tool-action" title="Hoàn tác (Ctrl+Z)" disabled>&#8617; Undo</button>
+                            <button type="button" id="chess-redo-btn" class="chess-tool-btn tool-action" title="Làm lại (Ctrl+Y)" disabled>&#8618; Redo</button>
+                        </div>
                     </div>
                     <div id="chess-board-host"></div>
                     <div class="chess-solve-row">
@@ -1195,18 +1246,20 @@ document.addEventListener('DOMContentLoaded', function () {
         if (!panelSudoku.hidden) loadImage(file);
         else if (!panelKiller.hidden) {
             panelKiller.dispatchEvent(new CustomEvent('killer:loadimage', { detail: file }));
+        } else if (!panelChess.hidden) {
+            panelChess.dispatchEvent(new CustomEvent('chess:loadimage', { detail: file }));
         }
     }
 
     document.addEventListener('paste', function (e) {
-        if (panelSudoku.hidden && panelKiller.hidden) return;
+        if (panelSudoku.hidden && panelKiller.hidden && panelChess.hidden) return;
         const items = Array.from(e.clipboardData ? e.clipboardData.items : []);
         const item = items.find(function (it) { return it.type.indexOf('image/') === 0; });
         if (item) handleDroppedImage(item.getAsFile());
     });
 
     document.addEventListener('dragover', function (e) {
-        if (panelSudoku.hidden && panelKiller.hidden) return;
+        if (panelSudoku.hidden && panelKiller.hidden && panelChess.hidden) return;
         e.preventDefault();
         document.body.classList.add('dragging');
     });
@@ -1214,7 +1267,7 @@ document.addEventListener('DOMContentLoaded', function () {
         document.body.classList.remove('dragging');
     });
     document.addEventListener('drop', function (e) {
-        if (panelSudoku.hidden && panelKiller.hidden) return;
+        if (panelSudoku.hidden && panelKiller.hidden && panelChess.hidden) return;
         e.preventDefault();
         document.body.classList.remove('dragging');
         if (e.dataTransfer.files.length) handleDroppedImage(e.dataTransfer.files[0]);

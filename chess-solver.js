@@ -32,19 +32,26 @@
     }
 
     /** Create an immutable-friendly board state object. */
-    function createState(rows, cols, pieces, blocked, bottomColor) {
+    function createState(rows, cols, pieces, blocked, bottomColor, fixedBottomColor) {
         const total = rows * cols;
         const board = new Array(total).fill(null);
         const blockedArr = new Uint8Array(total);
-        if (Array.isArray(blocked)) {
+        if (blocked && typeof blocked.length === 'number') {
             for (let i = 0; i < total; i++) blockedArr[i] = blocked[i] ? 1 : 0;
         }
-        if (Array.isArray(pieces)) {
+        if (pieces && typeof pieces.length === 'number') {
             for (let i = 0; i < total; i++) {
                 if (pieces[i] && !blockedArr[i]) board[i] = pieces[i];
             }
         }
-        return { rows: rows, cols: cols, board: board, blocked: blockedArr, bottomColor: bottomColor || 'w' };
+        return {
+            rows: rows,
+            cols: cols,
+            board: board,
+            blocked: blockedArr,
+            bottomColor: bottomColor || 'w',
+            fixedBottomColor: fixedBottomColor || null
+        };
     }
 
     function cloneState(state) {
@@ -53,7 +60,8 @@
             cols: state.cols,
             board: state.board.slice(),
             blocked: state.blocked.slice(),
-            bottomColor: state.bottomColor || 'w'
+            bottomColor: state.bottomColor || 'w',
+            fixedBottomColor: state.fixedBottomColor || null
         };
     }
 
@@ -534,20 +542,449 @@
         };
     }
 
-    function createSample6x5() {
-        const rows = 6, cols = 5;
+    function createFull8x8() {
+        const rows = 8, cols = 8;
         const pieces = new Array(rows * cols).fill(null);
-        // Sample 6x5 position matching the user's screenshot.
-        pieces[0 * cols + 1] = 'wK';
-        pieces[1 * cols + 0] = 'wP';
-        pieces[1 * cols + 4] = 'bR';
-        pieces[2 * cols + 1] = 'wP';
-        pieces[2 * cols + 4] = 'wB';
-        pieces[3 * cols + 1] = 'bP';
-        pieces[4 * cols + 3] = 'bN';
-        pieces[5 * cols + 1] = 'wQ';
-        pieces[5 * cols + 2] = 'bB';
-        return createState(rows, cols, pieces, []);
+        const backRank = ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'];
+        for (let c = 0; c < cols; c++) {
+            pieces[0 * cols + c] = 'b' + backRank[c];
+            pieces[1 * cols + c] = 'bP';
+            pieces[6 * cols + c] = 'wP';
+            pieces[7 * cols + c] = 'w' + backRank[c];
+        }
+        return createState(rows, cols, pieces, [], 'w', 'w');
+    }
+
+    function rgbDist(a, b) {
+        const dr = a[0] - b[0];
+        const dg = a[1] - b[1];
+        const db = a[2] - b[2];
+        return Math.sqrt(dr * dr + dg * dg + db * db);
+    }
+
+    function medianRgb(samples) {
+        if (!samples.length) return [0, 0, 0];
+        const rs = samples.map(function (p) { return p[0]; }).sort(function (a, b) { return a - b; });
+        const gs = samples.map(function (p) { return p[1]; }).sort(function (a, b) { return a - b; });
+        const bs = samples.map(function (p) { return p[2]; }).sort(function (a, b) { return a - b; });
+        const mid = Math.floor(samples.length / 2);
+        return [rs[mid], gs[mid], bs[mid]];
+    }
+
+    function detectOuterBackground(d, w, h) {
+        const margin = Math.max(2, Math.min(8, Math.floor(Math.min(w, h) * 0.02)));
+        const step = Math.max(2, Math.floor(Math.min(w, h) / 160));
+        const samples = [];
+        for (let y = 0; y < h; y += step) {
+            const inTopOrBottom = y < margin || y >= h - margin;
+            for (let x = 0; x < w; x += step) {
+                if (inTopOrBottom || x < margin || x >= w - margin) {
+                    const idx = (y * w + x) * 4;
+                    samples.push([d[idx], d[idx + 1], d[idx + 2]]);
+                }
+            }
+        }
+        if (samples.length < 12) return { hasOuterBg: false, color: [0, 0, 0] };
+        const bg = medianRgb(samples);
+        let matchCount = 0;
+        for (let i = 0; i < samples.length; i++) {
+            if (rgbDist(samples[i], bg) <= 42) matchCount++;
+        }
+        return {
+            hasOuterBg: (matchCount / samples.length) >= 0.52,
+            color: bg
+        };
+    }
+
+    function extractPeakClusters(profile, minVal) {
+        const peaks = [];
+        let i = 0;
+        while (i < profile.length) {
+            if (profile[i] >= minVal) {
+                let sumW = 0, sumPos = 0, maxVal = 0;
+                const start = i;
+                while (i < profile.length && profile[i] >= minVal * 0.65) {
+                    const v = profile[i];
+                    sumW += v;
+                    sumPos += i * v;
+                    if (v > maxVal) maxVal = v;
+                    i++;
+                }
+                if (maxVal >= minVal && i > start) {
+                    peaks.push({ pos: sumPos / sumW, score: maxVal });
+                }
+            } else {
+                i++;
+            }
+        }
+        return peaks;
+    }
+
+    function findAxisCandidates(profile, spanStart, spanEnd) {
+        const span = spanEnd - spanStart;
+        const minStep = Math.max(16, span / 10.6);
+        const maxStep = Math.max(minStep + 2, span / 1.85);
+        const peaks = extractPeakClusters(profile, 0.16);
+        const stepSet = [];
+
+        function addStepCandidate(s) {
+            if (s < minStep || s > maxStep) return;
+            for (let k = 0; k < stepSet.length; k++) {
+                if (Math.abs(stepSet[k] - s) < 1.2) return;
+            }
+            stepSet.push(s);
+        }
+
+        for (let i = 0; i < peaks.length; i++) {
+            for (let j = i + 1; j < peaks.length; j++) {
+                const dist = peaks[j].pos - peaks[i].pos;
+                if (dist < minStep) continue;
+                for (let div = 1; div <= 10; div++) {
+                    addStepCandidate(dist / div);
+                }
+            }
+        }
+        for (let count = 2; count <= 10; count++) {
+            addStepCandidate(span / count);
+        }
+
+        function sampleLineScore(pos, tol) {
+            if ((spanStart <= 4 && Math.abs(pos - spanStart) <= tol) ||
+                (spanEnd >= profile.length - 5 && Math.abs(pos - (spanEnd + 1)) <= tol + 1)) {
+                return 0.75;
+            }
+            const lo = Math.max(0, Math.round(pos - tol));
+            const hi = Math.min(profile.length - 1, Math.round(pos + tol));
+            let best = 0;
+            for (let idx = lo; idx <= hi; idx++) {
+                if (profile[idx] > best) best = profile[idx];
+            }
+            return best;
+        }
+
+        const results = [];
+        const seen = new Set();
+
+        for (let sIdx = 0; sIdx < stepSet.length; sIdx++) {
+            const step = stepSet[sIdx];
+            const tol = Math.max(2, Math.min(6, Math.round(step * 0.045)));
+            const anchors = peaks.length ? peaks : [{ pos: spanStart, score: 0.2 }];
+
+            for (let aIdx = 0; aIdx < anchors.length; aIdx++) {
+                const anchorPos = anchors[aIdx].pos;
+                const offset = ((anchorPos % step) + step) % step;
+                const lines = [];
+                for (let pos = offset - step; pos <= profile.length + tol; pos += step) {
+                    if (pos < spanStart - step * 0.35 || pos > spanEnd + 1 + step * 0.35) continue;
+                    lines.push({ pos: pos, score: sampleLineScore(pos, tol) });
+                }
+                if (lines.length < 3) continue;
+
+                // Evaluate every contiguous sub-run of 2..10 cells.
+                for (let a = 0; a < lines.length - 2; a++) {
+                    for (let count = 2; count <= 10 && a + count < lines.length; count++) {
+                        const b = a + count;
+                        let interiorSum = 0;
+                        let strongInterior = 0;
+                        let valid = true;
+                        for (let k = a + 1; k < b; k++) {
+                            if (lines[k].score < 0.26) { valid = false; break; }
+                            interiorSum += lines[k].score;
+                            if (lines[k].score >= 0.45) strongInterior++;
+                        }
+                        if (!valid) continue;
+
+                        const outerScore = (lines[a].score + lines[b].score) * 0.5;
+                        if (lines[a].score < 0.14 && lines[b].score < 0.14) continue;
+                        const spanCov = (lines[b].pos - lines[a].pos) / Math.max(1, span);
+                        if (spanCov < 0.48) continue;
+
+                        const key = count + ':' + Math.round(lines[a].pos / 3) + ':' + Math.round(step / 2);
+                        if (seen.has(key)) continue;
+                        seen.add(key);
+
+                        const avgInterior = interiorSum / (count - 1);
+                        const score = avgInterior * 2.2 + outerScore * 1.1 + strongInterior * 0.25 + spanCov * 0.8;
+                        results.push({
+                            start: lines[a].pos,
+                            step: step,
+                            count: count,
+                            score: score
+                        });
+                    }
+                }
+            }
+        }
+
+        results.sort(function (a, b) { return b.score - a.score; });
+        return results.slice(0, 24);
+    }
+
+    function sampleCellCorners(d, w, h, x0, y0, cw, ch, r, c) {
+        const cx0 = x0 + c * cw;
+        const cy0 = y0 + r * ch;
+        const pts = [];
+        const fracs = [0.09, 0.14, 0.86, 0.91];
+        for (let iy = 0; iy < fracs.length; iy++) {
+            for (let ix = 0; ix < fracs.length; ix++) {
+                // Use only the 4 corner bands (skip center/mid-edges where pieces or shadows may sit).
+                if ((ix === 1 || ix === 2) && (iy === 1 || iy === 2)) continue;
+                const px = Math.max(0, Math.min(w - 1, Math.round(cx0 + fracs[ix] * cw)));
+                const py = Math.max(0, Math.min(h - 1, Math.round(cy0 + fracs[iy] * ch)));
+                const idx = (py * w + px) * 4;
+                pts.push([d[idx], d[idx + 1], d[idx + 2]]);
+            }
+        }
+        return medianRgb(pts);
+    }
+
+    /**
+     * Detect chessboard grid dimensions (rows x cols) and blocked/cut-out cells from an ImageData.
+     * Ignores all pieces on the board so the player can place pieces manually.
+     */
+    function recognizeChessBoardFromImageData(imageData) {
+        const w = imageData.width;
+        const h = imageData.height;
+        const d = imageData.data;
+        if (!w || !h || w < 40 || h < 40) {
+            throw new Error('Kích thước hình quá nhỏ để nhận diện bàn cờ.');
+        }
+
+        const bgInfo = detectOuterBackground(d, w, h);
+        const bgColor = bgInfo.color;
+        const hasOuterBg = bgInfo.hasOuterBg;
+
+        let xSpan0 = 0, xSpan1 = w - 1;
+        let ySpan0 = 0, ySpan1 = h - 1;
+
+        if (hasOuterBg) {
+            const rowNonBg = new Int32Array(h);
+            const colNonBg = new Int32Array(w);
+            for (let y = 0; y < h; y++) {
+                for (let x = 0; x < w; x++) {
+                    const idx = (y * w + x) * 4;
+                    const dist = rgbDist([d[idx], d[idx + 1], d[idx + 2]], bgColor);
+                    if (dist > 40) {
+                        rowNonBg[y]++;
+                        colNonBg[x]++;
+                    }
+                }
+            }
+            const minRowHits = Math.max(10, Math.round(w * 0.08));
+            const minColHits = Math.max(10, Math.round(h * 0.08));
+            let fy = -1, ly = -1, fx = -1, lx = -1;
+            for (let y = 0; y < h; y++) {
+                if (rowNonBg[y] >= minRowHits) {
+                    if (fy < 0) fy = y;
+                    ly = y;
+                }
+            }
+            for (let x = 0; x < w; x++) {
+                if (colNonBg[x] >= minColHits) {
+                    if (fx < 0) fx = x;
+                    lx = x;
+                }
+            }
+            if (fx >= 0 && lx > fx + 30 && fy >= 0 && ly > fy + 30) {
+                xSpan0 = fx;
+                xSpan1 = lx;
+                ySpan0 = fy;
+                ySpan1 = ly;
+            }
+        }
+
+        const spanW = Math.max(1, xSpan1 - xSpan0 + 1);
+        const spanH = Math.max(1, ySpan1 - ySpan0 + 1);
+        const edgeX = new Float32Array(w);
+        const edgeY = new Float32Array(h);
+
+        function maxChanDiff(idxA, idxB) {
+            const dr = Math.abs(d[idxA] - d[idxB]);
+            const dg = Math.abs(d[idxA + 1] - d[idxB + 1]);
+            const db = Math.abs(d[idxA + 2] - d[idxB + 2]);
+            return Math.max(dr, dg, db);
+        }
+
+        for (let y = ySpan0; y <= ySpan1; y++) {
+            for (let x = Math.max(1, xSpan0); x < Math.min(w - 1, xSpan1); x++) {
+                const idx = (y * w + x) * 4;
+                const diff = Math.max(
+                    maxChanDiff(idx, idx - 4),
+                    maxChanDiff(idx + 4, idx - 4)
+                );
+                if (diff > 12) edgeX[x]++;
+            }
+        }
+        for (let x = xSpan0; x <= xSpan1; x++) {
+            for (let y = Math.max(1, ySpan0); y < Math.min(h - 1, ySpan1); y++) {
+                const idx = (y * w + x) * 4;
+                const rowBytes = w * 4;
+                const diff = Math.max(
+                    maxChanDiff(idx, idx - rowBytes),
+                    maxChanDiff(idx + rowBytes, idx - rowBytes)
+                );
+                if (diff > 12) edgeY[y]++;
+            }
+        }
+
+        for (let x = 0; x < w; x++) edgeX[x] /= spanH;
+        for (let y = 0; y < h; y++) edgeY[y] /= spanW;
+
+        const xCands = findAxisCandidates(edgeX, xSpan0, xSpan1);
+        const yCands = findAxisCandidates(edgeY, ySpan0, ySpan1);
+
+        let bestPair = null;
+        let bestPairScore = -Infinity;
+        for (let i = 0; i < xCands.length; i++) {
+            for (let j = 0; j < yCands.length; j++) {
+                const xc = xCands[i];
+                const yc = yCands[j];
+                const ratio = xc.step / yc.step;
+                if (ratio < 0.72 || ratio > 1.38) continue;
+                const squarePenalty = Math.abs(1 - ratio) * 1.4;
+                const score = xc.score + yc.score - squarePenalty;
+                if (score > bestPairScore) {
+                    bestPairScore = score;
+                    bestPair = { x: xc, y: yc };
+                }
+            }
+        }
+
+        if (!bestPair) {
+            throw new Error('Không nhận diện được lưới bàn cờ từ hình ảnh.');
+        }
+
+        let x0 = bestPair.x.start;
+        let cw = bestPair.x.step;
+        let cols = bestPair.x.count;
+        let y0 = bestPair.y.start;
+        let ch = bestPair.y.step;
+        let rows = bestPair.y.count;
+
+        // Expand one strip outward only if a candidate outer cell has clear non-bg board corners.
+        if (hasOuterBg) {
+            function stripHasBoardCell(nx0, ny0, nRows, nCols, checkRow, checkCol) {
+                for (let r = 0; r < nRows; r++) {
+                    if (checkRow !== null && r !== checkRow) continue;
+                    for (let c = 0; c < nCols; c++) {
+                        if (checkCol !== null && c !== checkCol) continue;
+                        const cx0 = nx0 + c * cw;
+                        const cy0 = ny0 + r * ch;
+                        if (cx0 + cw * 0.5 < 0 || cx0 + cw * 0.5 >= w || cy0 + ch * 0.5 < 0 || cy0 + ch * 0.5 >= h) continue;
+                        // Check all 4 outer corner quadrants separately; a real board square has board color in >= 3 corners.
+                        let nonBgCorners = 0;
+                        const cornerPts = [[0.10, 0.10], [0.90, 0.10], [0.10, 0.90], [0.90, 0.90]];
+                        for (let k = 0; k < cornerPts.length; k++) {
+                            const px = Math.max(0, Math.min(w - 1, Math.round(cx0 + cornerPts[k][0] * cw)));
+                            const py = Math.max(0, Math.min(h - 1, Math.round(cy0 + cornerPts[k][1] * ch)));
+                            const idx = (py * w + px) * 4;
+                            if (rgbDist([d[idx], d[idx + 1], d[idx + 2]], bgColor) > 48) nonBgCorners++;
+                        }
+                        if (nonBgCorners >= 3) return true;
+                    }
+                }
+                return false;
+            }
+            if (cols < 10 && x0 - cw >= -cw * 0.15 && stripHasBoardCell(x0 - cw, y0, rows, 1, null, 0)) {
+                x0 -= cw;
+                cols++;
+            }
+            if (cols < 10 && x0 + (cols + 1) * cw <= w + cw * 0.15 && stripHasBoardCell(x0, y0, rows, cols + 1, null, cols)) {
+                cols++;
+            }
+            if (rows < 10 && y0 - ch >= -ch * 0.15 && stripHasBoardCell(x0, y0 - ch, 1, cols, 0, null)) {
+                y0 -= ch;
+                rows++;
+            }
+            if (rows < 10 && y0 + (rows + 1) * ch <= h + ch * 0.15 && stripHasBoardCell(x0, y0, rows + 1, cols, rows, null)) {
+                rows++;
+            }
+        }
+
+        const cellColors = new Array(rows * cols);
+        const evenSamples = [];
+        const oddSamples = [];
+
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                const idx = r * cols + c;
+                const colRgb = sampleCellCorners(d, w, h, x0, y0, cw, ch, r, c);
+                cellColors[idx] = colRgb;
+                if (!(hasOuterBg && rgbDist(colRgb, bgColor) < 46)) {
+                    if ((r + c) % 2 === 0) evenSamples.push(colRgb);
+                    else oddSamples.push(colRgb);
+                }
+            }
+        }
+
+        if (evenSamples.length === 0 && oddSamples.length === 0) {
+            throw new Error('Không tìm thấy ô bàn cờ hợp lệ trong hình.');
+        }
+
+        const evenBase = evenSamples.length ? medianRgb(evenSamples) : medianRgb(oddSamples);
+        const oddBase = oddSamples.length ? medianRgb(oddSamples) : evenBase;
+
+        let blocked = new Uint8Array(rows * cols);
+        let validCount = 0;
+        for (let r = 0; r < rows; r++) {
+            for (let c = 0; c < cols; c++) {
+                const idx = r * cols + c;
+                const colRgb = cellColors[idx];
+                const expected = ((r + c) % 2 === 0) ? evenBase : oddBase;
+                const dExpected = rgbDist(colRgb, expected);
+                const dBg = hasOuterBg ? rgbDist(colRgb, bgColor) : Infinity;
+
+                if ((hasOuterBg && dBg < 48 && dExpected > 40) || dExpected > 55) {
+                    blocked[idx] = 1;
+                } else {
+                    blocked[idx] = 0;
+                    validCount++;
+                }
+            }
+        }
+
+        // Trim completely-blocked outer rows/cols (e.g. accidental UI/bevel band outside board).
+        let rMin = 0, rMax = rows - 1, cMin = 0, cMax = cols - 1;
+        function rowHasValid(r) {
+            for (let c = cMin; c <= cMax; c++) {
+                if (!blocked[r * cols + c]) return true;
+            }
+            return false;
+        }
+        function colHasValid(c) {
+            for (let r = rMin; r <= rMax; r++) {
+                if (!blocked[r * cols + c]) return true;
+            }
+            return false;
+        }
+        while (rMax - rMin + 1 > 2 && !rowHasValid(rMin)) rMin++;
+        while (rMax - rMin + 1 > 2 && !rowHasValid(rMax)) rMax--;
+        while (cMax - cMin + 1 > 2 && !colHasValid(cMin)) cMin++;
+        while (cMax - cMin + 1 > 2 && !colHasValid(cMax)) cMax--;
+
+        if (rMin > 0 || rMax < rows - 1 || cMin > 0 || cMax < cols - 1) {
+            const newRows = rMax - rMin + 1;
+            const newCols = cMax - cMin + 1;
+            const trimmed = new Uint8Array(newRows * newCols);
+            for (let r = 0; r < newRows; r++) {
+                for (let c = 0; c < newCols; c++) {
+                    trimmed[r * newCols + c] = blocked[(rMin + r) * cols + (cMin + c)];
+                }
+            }
+            rows = newRows;
+            cols = newCols;
+            blocked = trimmed;
+        }
+
+        if (validCount < 2 || rows < 2 || cols < 2) {
+            throw new Error('Không nhận diện được các ô hợp lệ trên bàn cờ.');
+        }
+
+        return {
+            rows: rows,
+            cols: cols,
+            blocked: blocked
+        };
     }
 
     const ChessEngine = {
@@ -563,7 +1000,8 @@
         undoMove: undoMove,
         formatMove: formatMove,
         solveForcedMate: solveForcedMate,
-        createSample6x5: createSample6x5
+        createFull8x8: createFull8x8,
+        recognizeChessBoardFromImageData: recognizeChessBoardFromImageData
     };
 
     if (typeof module !== 'undefined' && module.exports) {
@@ -576,6 +1014,33 @@
     /* ---------- Browser UI Mounting ---------- */
     if (typeof document === 'undefined') return;
 
+    function loadChessImageData(file) {
+        const MAX_SIDE = 900;
+        return new Promise(function (resolve, reject) {
+            const url = URL.createObjectURL(file);
+            const img = new Image();
+            img.onload = function () {
+                const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+                const w = Math.max(1, Math.round(img.naturalWidth * scale));
+                const h = Math.max(1, Math.round(img.naturalHeight * scale));
+                const canvas = document.createElement('canvas');
+                canvas.width = w;
+                canvas.height = h;
+                const ctx = canvas.getContext('2d', { willReadFrequently: true });
+                ctx.fillStyle = '#fff';
+                ctx.fillRect(0, 0, w, h);
+                ctx.drawImage(img, 0, 0, w, h);
+                URL.revokeObjectURL(url);
+                resolve(ctx.getImageData(0, 0, w, h));
+            };
+            img.onerror = function () {
+                URL.revokeObjectURL(url);
+                reject(new Error('Không đọc được file hình.'));
+            };
+            img.src = url;
+        });
+    }
+
     function mountChessUI() {
         const panel = document.getElementById('panel-chess');
         if (!panel || panel.dataset.chessMounted === '1') return;
@@ -584,7 +1049,9 @@
         const rowsInput = document.getElementById('chess-rows');
         const colsInput = document.getElementById('chess-cols');
         const resizeBtn = document.getElementById('chess-resize-btn');
-        const sampleBtn = document.getElementById('chess-sample-btn');
+        const loadBtn = document.getElementById('chess-load-btn');
+        const fullBtn = document.getElementById('chess-full-btn');
+        const fileInput = document.getElementById('chess-file-input');
         const clearBtn = document.getElementById('chess-clear-btn');
         const undoBtn = document.getElementById('chess-undo-btn');
         const redoBtn = document.getElementById('chess-redo-btn');
@@ -666,34 +1133,56 @@
             setStatus('Đã làm lại.', 'info');
         }
 
+        const paletteBlackEl = document.getElementById('chess-palette-black');
+        const paletteWhiteEl = document.getElementById('chess-palette-white');
+        const paletteActionsEl = document.getElementById('chess-palette-actions');
         const PALETTE_ITEMS = [
-            { id: 'wK', label: '♔', title: 'Vua trắng', cls: 'white-piece' },
-            { id: 'wQ', label: '♕', title: 'Hậu trắng', cls: 'white-piece' },
-            { id: 'wR', label: '♖', title: 'Xe trắng', cls: 'white-piece' },
-            { id: 'wB', label: '♗', title: 'Tượng trắng', cls: 'white-piece' },
-            { id: 'wN', label: '♘', title: 'Mã trắng', cls: 'white-piece' },
-            { id: 'wP', label: '♙', title: 'Tốt trắng', cls: 'white-piece' },
-            { id: 'bK', label: '♚', title: 'Vua đen', cls: 'black-piece' },
-            { id: 'bQ', label: '♛', title: 'Hậu đen', cls: 'black-piece' },
-            { id: 'bR', label: '♜', title: 'Xe đen', cls: 'black-piece' },
-            { id: 'bB', label: '♝', title: 'Tượng đen', cls: 'black-piece' },
-            { id: 'bN', label: '♞', title: 'Mã đen', cls: 'black-piece' },
-            { id: 'bP', label: '♟', title: 'Tốt đen', cls: 'black-piece' },
-            { id: 'BLOCK', label: '✕ Cấm ô', title: 'Bật/tắt ô bị cấm đi', cls: 'tool-block' },
-            { id: 'ERASE', label: '⌫ Xóa ô', title: 'Xóa quân hoặc mở ô', cls: 'tool-erase' }
+            { id: 'bK', label: '♚', title: 'Vua đen', cls: 'black-piece', group: 'black' },
+            { id: 'bQ', label: '♛', title: 'Hậu đen', cls: 'black-piece', group: 'black' },
+            { id: 'bR', label: '♜', title: 'Xe đen', cls: 'black-piece', group: 'black' },
+            { id: 'bB', label: '♝', title: 'Tượng đen', cls: 'black-piece', group: 'black' },
+            { id: 'bN', label: '♞', title: 'Mã đen', cls: 'black-piece', group: 'black' },
+            { id: 'bP', label: '♟', title: 'Tốt đen', cls: 'black-piece', group: 'black' },
+            { id: 'wK', label: '♔', title: 'Vua trắng', cls: 'white-piece', group: 'white' },
+            { id: 'wQ', label: '♕', title: 'Hậu trắng', cls: 'white-piece', group: 'white' },
+            { id: 'wR', label: '♖', title: 'Xe trắng', cls: 'white-piece', group: 'white' },
+            { id: 'wB', label: '♗', title: 'Tượng trắng', cls: 'white-piece', group: 'white' },
+            { id: 'wN', label: '♘', title: 'Mã trắng', cls: 'white-piece', group: 'white' },
+            { id: 'wP', label: '♙', title: 'Tốt trắng', cls: 'white-piece', group: 'white' },
+            { id: 'BLOCK', label: '✕ Cấm ô', title: 'Bật/tắt ô bị cấm đi', cls: 'tool-block', group: 'actions' },
+            { id: 'ERASE', label: '⌫ Xóa ô', title: 'Xóa quân hoặc mở ô', cls: 'tool-erase', group: 'actions' }
         ];
+
+        function createPaletteBtn(item) {
+            const btn = document.createElement('button');
+            btn.type = 'button';
+            btn.className = 'chess-tool-btn ' + item.cls + (item.id === activeTool ? ' is-active' : '');
+            btn.dataset.tool = item.id;
+            btn.title = item.title;
+            btn.textContent = item.label;
+            return btn;
+        }
 
         function renderPalette() {
             if (!paletteEl.querySelector('.chess-tool-btn[data-tool]')) {
+                if (paletteBlackEl && paletteWhiteEl && paletteActionsEl) {
+                    const blackFrag = document.createDocumentFragment();
+                    const whiteFrag = document.createDocumentFragment();
+                    const actionsFrag = document.createDocumentFragment();
+                    PALETTE_ITEMS.forEach(function (item) {
+                        const btn = createPaletteBtn(item);
+                        if (item.group === 'black') blackFrag.appendChild(btn);
+                        else if (item.group === 'white') whiteFrag.appendChild(btn);
+                        else actionsFrag.appendChild(btn);
+                    });
+                    paletteBlackEl.appendChild(blackFrag);
+                    paletteWhiteEl.appendChild(whiteFrag);
+                    paletteActionsEl.insertBefore(actionsFrag, undoBtn || null);
+                    return;
+                }
                 const frag = document.createDocumentFragment();
                 PALETTE_ITEMS.forEach(function (item) {
-                    const btn = document.createElement('button');
-                    btn.type = 'button';
-                    btn.className = 'chess-tool-btn ' + item.cls + (item.id === activeTool ? ' is-active' : '');
-                    btn.dataset.tool = item.id;
-                    btn.title = item.title;
-                    btn.textContent = item.label;
-                    frag.appendChild(btn);
+                    frag.appendChild(createPaletteBtn(item));
                 });
                 paletteEl.insertBefore(frag, undoBtn || null);
                 return;
@@ -709,19 +1198,12 @@
             statusEl.className = 'chess-status' + (type ? ' ' + type : '');
         }
 
-        function syncSolveButton() {
-            const inReplay = !!replaySnapshot;
-            solveBtn.textContent = inReplay ? 'Quay lại chỉnh sửa' : 'Tìm nước chiếu bí';
-            solveBtn.classList.toggle('is-replay', inReplay);
-        }
-
         function exitReplayMode() {
             if (!replaySnapshot) return;
             state = cloneState(replaySnapshot);
             replaySnapshot = null;
             lastMoveHighlight = null;
             replayBar.hidden = true;
-            syncSolveButton();
             renderBoard();
         }
 
@@ -735,7 +1217,6 @@
             statsEl.textContent = '';
             replayBar.hidden = true;
             lastMoveHighlight = null;
-            syncSolveButton();
         }
 
         function renderBoard() {
@@ -957,20 +1438,133 @@
             if (radio) radio.checked = true;
         }
 
-        sampleBtn.addEventListener('click', function () {
-            if (replaySnapshot) exitReplayMode();
-            const nextState = createSample6x5();
-            if (!statesEqual(state, nextState)) {
-                pushHistory(cloneState(state));
+        function setupNumericInput(inputEl, onInputExtra) {
+            if (!inputEl) return;
+            let suppressMouseUp = false;
+
+            function selectAllValue() {
+                const len = inputEl.value.length;
+                if (!len) return;
+                try {
+                    inputEl.select();
+                    if (typeof inputEl.setSelectionRange === 'function') {
+                        inputEl.setSelectionRange(0, len);
+                    }
+                } catch (_) {}
             }
-            state = nextState;
-            rowsInput.value = '6';
-            colsInput.value = '5';
-            setSideToMove('b');
-            resetSolutionUI();
-            setStatus('Đã nạp thế cờ mẫu 6×5 (Đen đi trước).', 'info');
-            renderBoard();
+
+            inputEl.addEventListener('focus', function () {
+                suppressMouseUp = true;
+                selectAllValue();
+                setTimeout(selectAllValue, 0);
+            });
+
+            inputEl.addEventListener('mouseup', function (e) {
+                if (suppressMouseUp) {
+                    e.preventDefault();
+                    suppressMouseUp = false;
+                    selectAllValue();
+                }
+            });
+
+            inputEl.addEventListener('blur', function () {
+                suppressMouseUp = false;
+            });
+
+            inputEl.addEventListener('input', function () {
+                const cleaned = inputEl.value.replace(/[^0-9]/g, '');
+                if (inputEl.value !== cleaned) inputEl.value = cleaned;
+                if (typeof onInputExtra === 'function') onInputExtra();
+            });
+        }
+
+        setupNumericInput(rowsInput);
+        setupNumericInput(colsInput);
+        setupNumericInput(maxMovesInput, function () {
+            maxMovesInput.setAttribute('aria-invalid', 'false');
+            if (replaySnapshot) {
+                exitReplayMode();
+                resetSolutionUI();
+            }
         });
+
+        panel.querySelectorAll('input[name="chess-turn"]').forEach(function (radio) {
+            radio.addEventListener('change', function () {
+                if (replaySnapshot) {
+                    exitReplayMode();
+                    resetSolutionUI();
+                    setStatus('', '');
+                }
+            });
+        });
+
+        async function loadChessImage(file) {
+            if (!file || file.type.indexOf('image/') !== 0) {
+                setStatus('File không phải là hình ảnh.', 'error');
+                return;
+            }
+            if (loadBtn) loadBtn.disabled = true;
+            if (fullBtn) fullBtn.disabled = true;
+            solveBtn.disabled = true;
+            setStatus('Đang đọc hình bàn cờ...', 'info');
+            try {
+                await new Promise(function (resolve) { setTimeout(resolve, 20); });
+                const imageData = await loadChessImageData(file);
+                const detected = recognizeChessBoardFromImageData(imageData);
+                if (replaySnapshot) exitReplayMode();
+                const nextState = createState(detected.rows, detected.cols, [], detected.blocked);
+                if (!statesEqual(state, nextState)) {
+                    pushHistory(cloneState(state));
+                }
+                state = nextState;
+                rowsInput.value = String(detected.rows);
+                colsInput.value = String(detected.cols);
+                resetSolutionUI();
+                renderBoard();
+
+                let blockedCount = 0;
+                for (let i = 0; i < detected.blocked.length; i++) {
+                    if (detected.blocked[i]) blockedCount++;
+                }
+                setStatus('Đã nhận bàn cờ ' + detected.rows + '×' + detected.cols + ' (' + blockedCount + ' ô cấm). Hãy xếp quân cờ.', 'info');
+            } catch (err) {
+                setStatus((err && err.message) ? err.message : 'Không đọc được hình bàn cờ.', 'error');
+            } finally {
+                if (loadBtn) loadBtn.disabled = false;
+                if (fullBtn) fullBtn.disabled = false;
+                solveBtn.disabled = false;
+            }
+        }
+
+        if (loadBtn && fileInput) {
+            loadBtn.addEventListener('click', function () { fileInput.click(); });
+            fileInput.addEventListener('change', function () {
+                if (fileInput.files && fileInput.files[0]) {
+                    loadChessImage(fileInput.files[0]);
+                }
+                fileInput.value = '';
+            });
+        }
+
+        panel.addEventListener('chess:loadimage', function (e) {
+            if (e.detail) loadChessImage(e.detail);
+        });
+
+        if (fullBtn) {
+            fullBtn.addEventListener('click', function () {
+                if (replaySnapshot) exitReplayMode();
+                const nextState = createFull8x8();
+                if (!statesEqual(state, nextState)) {
+                    pushHistory(cloneState(state));
+                }
+                state = nextState;
+                rowsInput.value = '8';
+                colsInput.value = '8';
+                resetSolutionUI();
+                setStatus('Đã xếp bàn cờ 8×8 đầy đủ quân 2 bên.', 'info');
+                renderBoard();
+            });
+        }
 
         clearBtn.addEventListener('click', function () {
             if (replaySnapshot) exitReplayMode();
@@ -986,9 +1580,6 @@
 
         if (undoBtn) undoBtn.addEventListener('click', performUndo);
         if (redoBtn) redoBtn.addEventListener('click', performRedo);
-        maxMovesInput.addEventListener('input', function () {
-            maxMovesInput.setAttribute('aria-invalid', 'false');
-        });
 
         document.addEventListener('keydown', function (e) {
             if (panel.hidden) return;
@@ -1012,8 +1603,6 @@
         solveBtn.addEventListener('click', function () {
             if (replaySnapshot) {
                 exitReplayMode();
-                setStatus('Đã quay lại chế độ chỉnh sửa bàn cờ.', 'info');
-                return;
             }
             const rawMaxMoves = maxMovesInput.value.trim();
             const parsedMaxMoves = Number(rawMaxMoves);
@@ -1034,7 +1623,8 @@
             setTimeout(function () {
                 const res = solveForcedMate(state, side, maxMoves, {
                     exactMode: true,
-                    findAllFirstMoves: true
+                    findAllFirstMoves: true,
+                    bottomColor: state.fixedBottomColor || side
                 });
                 solveBtn.disabled = false;
 
@@ -1058,14 +1648,12 @@
                         (res.reason || ('Không tìm thấy cách chiếu bí bắt buộc đúng ' + maxMoves + ' nước.')) +
                         '</div>';
                     replayBar.hidden = true;
-                    syncSolveButton();
                     setStatus('Không có nước chiếu bí thỏa điều kiện.', 'error');
                     return;
                 }
 
                 replaySnapshot = cloneState(state);
                 replayBar.hidden = false;
-                syncSolveButton();
                 setStatus('Tìm thấy ' + res.solutions.length + ' nước đầu chiếu bí được.', 'info');
                 selectSolution(0);
             }, 15);
