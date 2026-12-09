@@ -542,6 +542,247 @@
         };
     }
 
+    function randInt(min, max) {
+        return min + Math.floor(Math.random() * (max - min + 1));
+    }
+
+    function shuffleInPlace(arr) {
+        for (let i = arr.length - 1; i > 0; i--) {
+            const j = Math.floor(Math.random() * (i + 1));
+            const tmp = arr[i];
+            arr[i] = arr[j];
+            arr[j] = tmp;
+        }
+        return arr;
+    }
+
+    function createMatePuzzleGenerator(options) {
+        const opts = Object.assign({
+            targetN: randInt(1, 8),
+            maxAttempts: 160,
+            maxTotalMs: 2200
+        }, options || {});
+        const targetN = Math.max(1, Math.min(8, opts.targetN));
+        const startMs = Date.now();
+        let attempts = 0;
+        let bestFallback = null;
+
+        const ATT_POOL = ['Q', 'R', 'R', 'B', 'B', 'N', 'N', 'P', 'P', 'P'];
+        const DEF_POOL = ['P', 'P', 'P', 'N', 'B', 'R', 'Q'];
+
+        function countPieces(st) {
+            let count = 0;
+            for (let i = 0; i < st.board.length; i++) {
+                if (st.board[i]) count++;
+            }
+            return count;
+        }
+
+        function buildCandidateState() {
+            const side = Math.random() < 0.5 ? 'w' : 'b';
+            const def = oppColor(side);
+            let rows, cols, attExtraMin, attExtraMax, defExtraMin, defExtraMax, maxBlockedFrac;
+
+            if (targetN === 1) {
+                rows = randInt(3, 9);
+                cols = randInt(3, 9);
+                attExtraMin = 2; attExtraMax = 5;
+                defExtraMin = 1; defExtraMax = 4;
+                maxBlockedFrac = 0.2;
+            } else if (targetN <= 3) {
+                rows = randInt(4, 7);
+                cols = randInt(4, 7);
+                attExtraMin = 2; attExtraMax = 4;
+                defExtraMin = 1; defExtraMax = 3;
+                maxBlockedFrac = 0.16;
+            } else if (targetN <= 5) {
+                rows = randInt(4, 6);
+                cols = randInt(4, 6);
+                attExtraMin = 2; attExtraMax = 3;
+                defExtraMin = 1; defExtraMax = 2;
+                maxBlockedFrac = 0.14;
+            } else {
+                rows = randInt(4, 5);
+                cols = randInt(4, 5);
+                attExtraMin = 1; attExtraMax = 3;
+                defExtraMin = 0; defExtraMax = 2;
+                maxBlockedFrac = 0.12;
+            }
+
+            const total = rows * cols;
+            const avail = new Array(total);
+            for (let i = 0; i < total; i++) avail[i] = i;
+            shuffleInPlace(avail);
+
+            const nAttExtra = randInt(attExtraMin, attExtraMax);
+            const nDefExtra = randInt(defExtraMin, defExtraMax);
+            const includeAttKing = Math.random() < 0.85;
+            const minNeeded = 1 + (includeAttKing ? 1 : 0) + nAttExtra + nDefExtra;
+            if (avail.length < minNeeded + 1) return null;
+
+            const blocked = new Uint8Array(total);
+            const maxB = Math.min(Math.floor(total * maxBlockedFrac), avail.length - minNeeded - 1);
+            const bCount = maxB > 0 ? randInt(0, maxB) : 0;
+            for (let i = 0; i < bCount; i++) blocked[avail.pop()] = 1;
+
+            const board = new Array(total).fill(null);
+            board[avail.pop()] = def + 'K';
+            if (includeAttKing && avail.length) board[avail.pop()] = side + 'K';
+
+            // Guarantee at least one active piece (Q/R/B/N) so mate is achievable.
+            const leadChoices = ['Q', 'R', 'R', 'B', 'N'];
+            board[avail.pop()] = side + leadChoices[randInt(0, leadChoices.length - 1)];
+            for (let i = 1; i < nAttExtra && avail.length; i++) {
+                board[avail.pop()] = side + ATT_POOL[randInt(0, ATT_POOL.length - 1)];
+            }
+            for (let i = 0; i < nDefExtra && avail.length; i++) {
+                board[avail.pop()] = def + DEF_POOL[randInt(0, DEF_POOL.length - 1)];
+            }
+
+            const st = createState(rows, cols, board, blocked, side, null);
+            if (validatePosition(st, side, side)) return null;
+            return { state: st, side: side };
+        }
+
+        function verifyExact(st, side, n) {
+            if (validatePosition(st, side, side)) return null;
+            const res = solveForcedMate(st, side, n, {
+                exactMode: true,
+                findAllFirstMoves: true,
+                maxNodes: 250000,
+                timeLimitMs: 450,
+                bottomColor: side
+            });
+            if (res.ok && !res.aborted && res.solutions.length > 0) {
+                return { state: cloneState(st), side: side, n: n, solutions: res.solutions };
+            }
+            return null;
+        }
+
+        function step() {
+            if (attempts >= opts.maxAttempts || (Date.now() - startMs) >= opts.maxTotalMs) {
+                return bestFallback ? { done: true, puzzle: bestFallback } : { done: true, puzzle: null };
+            }
+            attempts++;
+            const cand = buildCandidateState();
+            if (!cand) return { done: false, puzzle: null };
+
+            const maxSearch = targetN <= 3 ? targetN + 1 : 8;
+            let foundSol = null;
+            for (let d = 1; d <= maxSearch; d++) {
+                const res = solveForcedMate(cand.state, cand.side, d, {
+                    exactMode: true,
+                    findAllFirstMoves: false,
+                    maxNodes: d <= 3 ? 25000 : 85000,
+                    timeLimitMs: 100,
+                    bottomColor: cand.side
+                });
+                if (res.aborted) return { done: false, puzzle: null };
+                if (res.ok && res.solutions.length > 0) {
+                    foundSol = res.solutions[0];
+                    break;
+                }
+            }
+            if (!foundSol) return { done: false, puzzle: null };
+
+            if (foundSol.mateIn < targetN) {
+                const fbScore = foundSol.mateIn * 20 + countPieces(cand.state);
+                const bestScore = bestFallback ? (bestFallback.n * 20 + countPieces(bestFallback.state)) : -1;
+                if (fbScore > bestScore) {
+                    const verifiedFb = verifyExact(cand.state, cand.side, foundSol.mateIn);
+                    if (verifiedFb) bestFallback = verifiedFb;
+                }
+                return { done: false, puzzle: null };
+            }
+
+            const cur = cloneState(cand.state);
+            let node = foundSol.tree;
+            let steps = foundSol.mateIn - targetN;
+            while (steps > 0 && node && node.children && node.children.length > 0) {
+                applyMove(cur, node.move);
+                const defNode = node.children[0];
+                applyMove(cur, defNode.move);
+                node = defNode.children && defNode.children[0];
+                steps--;
+            }
+            if (steps !== 0) return { done: false, puzzle: null };
+
+            const verified = verifyExact(cur, cand.side, targetN);
+            if (verified) return { done: true, puzzle: verified };
+            return { done: false, puzzle: null };
+        }
+
+        return {
+            targetN: targetN,
+            step: step,
+            getFallback: function () { return bestFallback; }
+        };
+    }
+
+    function generateRandomMatePuzzle(options) {
+        const gen = createMatePuzzleGenerator(options);
+        while (true) {
+            const out = gen.step();
+            if (out.done) return out.puzzle;
+        }
+    }
+
+    /**
+     * Pick the strongest defensive move for the machine in Mate mode.
+     * Refutes suboptimal attacker moves if any defense avoids forced mate within `remainingMoves`,
+     * otherwise maximizes resistance distance.
+     */
+    function pickDefensiveMove(state, attackerSide, remainingMoves, defMoves) {
+        if (!defMoves || defMoves.length === 0) return null;
+        if (defMoves.length === 1) return defMoves[0];
+
+        const bot = state.fixedBottomColor || state.bottomColor || attackerSide;
+        if (remainingMoves <= 0) {
+            let best = defMoves[0];
+            let bestScore = -Infinity;
+            for (let i = 0; i < defMoves.length; i++) {
+                const dm = defMoves[i];
+                const score = (dm.captured ? 10 : 0) + (dm.givesCheck ? 5 : 0);
+                if (score > bestScore) {
+                    bestScore = score;
+                    best = dm;
+                }
+            }
+            return best;
+        }
+
+        let bestMove = defMoves[0];
+        let bestScore = -Infinity;
+        for (let i = 0; i < defMoves.length; i++) {
+            const dm = defMoves[i];
+            applyMove(state, dm);
+            const res = solveForcedMate(state, attackerSide, remainingMoves, {
+                exactMode: false,
+                findAllFirstMoves: false,
+                maxNodes: 70000,
+                timeLimitMs: 120,
+                bottomColor: bot
+            });
+            undoMove(state, dm);
+
+            let score;
+            if (!res.aborted && res.ok && res.solutions.length === 0) {
+                // Refutes forced mate within remainingMoves; prefer captures/checks among refutations.
+                score = 1000 + (dm.captured ? 10 : 0) + (dm.givesCheck ? 5 : 0);
+            } else if (res.aborted) {
+                score = remainingMoves + 1;
+            } else {
+                score = res.solutions[0].mateIn;
+            }
+
+            if (score > bestScore) {
+                bestScore = score;
+                bestMove = dm;
+            }
+        }
+        return bestMove;
+    }
+
     function createFull8x8() {
         const rows = 8, cols = 8;
         const pieces = new Array(rows * cols).fill(null);
@@ -1000,6 +1241,9 @@
         undoMove: undoMove,
         formatMove: formatMove,
         solveForcedMate: solveForcedMate,
+        createMatePuzzleGenerator: createMatePuzzleGenerator,
+        generateRandomMatePuzzle: generateRandomMatePuzzle,
+        pickDefensiveMove: pickDefensiveMove,
         createFull8x8: createFull8x8,
         recognizeChessBoardFromImageData: recognizeChessBoardFromImageData
     };
@@ -1056,6 +1300,7 @@
         const undoBtn = document.getElementById('chess-undo-btn');
         const redoBtn = document.getElementById('chess-redo-btn');
         const maxMovesInput = document.getElementById('chess-max-moves');
+        const mateBtn = document.getElementById('chess-mate-btn');
         const solveBtn = document.getElementById('chess-solve-btn');
         const boardHost = document.getElementById('chess-board-host');
         const paletteEl = document.getElementById('chess-palette');
@@ -1085,6 +1330,27 @@
         let undoStack = [];
         let redoStack = [];
 
+        let mateMode = false;
+        let isGeneratingMate = false;
+        let isSolving = false;
+        let isLoadingImage = false;
+        let isMachineThinking = false;
+        let mateMachineTimer = null;
+        let mateInitialSnapshot = null;
+        let mateSide = 'w';
+        let mateTargetMoves = 1;
+        let mateMovesUsed = 0;
+        let mateFinished = false;
+        let mateWon = false;
+        let mateHistory = [];
+        let selectedMateSquare = null;
+        let suppressNextClick = false;
+        let activeDragCleanup = null;
+
+        function sideLabel(color) {
+            return color === 'w' ? 'Trắng' : 'Đen';
+        }
+
         function statesEqual(a, b) {
             if (!a || !b || a.rows !== b.rows || a.cols !== b.cols) return false;
             for (let i = 0; i < a.board.length; i++) {
@@ -1093,16 +1359,54 @@
             return true;
         }
 
+        function syncControlStates() {
+            const busy = isGeneratingMate || isSolving || isLoadingImage;
+            const lockConfigAndPalette = mateMode || busy;
+            const turnRadios = panel.querySelectorAll('input[name="chess-turn"]');
+
+            if (colsInput) colsInput.disabled = lockConfigAndPalette;
+            if (rowsInput) rowsInput.disabled = lockConfigAndPalette;
+            if (resizeBtn) resizeBtn.disabled = lockConfigAndPalette;
+            if (loadBtn) loadBtn.disabled = lockConfigAndPalette;
+            if (fullBtn) fullBtn.disabled = lockConfigAndPalette;
+            if (maxMovesInput) maxMovesInput.disabled = lockConfigAndPalette;
+            if (mateBtn) mateBtn.disabled = busy || (mateMode && !mateWon);
+            for (let i = 0; i < turnRadios.length; i++) {
+                turnRadios[i].disabled = lockConfigAndPalette;
+            }
+
+            const toolBtns = paletteEl.querySelectorAll('.chess-tool-btn[data-tool]');
+            for (let i = 0; i < toolBtns.length; i++) {
+                toolBtns[i].disabled = lockConfigAndPalette;
+            }
+
+            if (busy) {
+                if (undoBtn) undoBtn.disabled = true;
+                if (redoBtn) redoBtn.disabled = true;
+                if (solveBtn) solveBtn.disabled = true;
+                if (clearBtn) clearBtn.disabled = true;
+            } else if (mateMode) {
+                if (undoBtn) undoBtn.disabled = false;
+                if (redoBtn) redoBtn.disabled = true;
+                if (solveBtn) solveBtn.disabled = false;
+                if (clearBtn) clearBtn.disabled = false;
+            } else {
+                if (undoBtn) undoBtn.disabled = undoStack.length === 0;
+                if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+                if (solveBtn) solveBtn.disabled = false;
+                if (clearBtn) clearBtn.disabled = false;
+            }
+        }
+
         function updateHistoryButtons() {
-            if (undoBtn) undoBtn.disabled = undoStack.length === 0;
-            if (redoBtn) redoBtn.disabled = redoStack.length === 0;
+            syncControlStates();
         }
 
         function pushHistory(beforeState) {
             undoStack.push(beforeState);
             if (undoStack.length > MAX_HISTORY) undoStack.shift();
             redoStack = [];
-            updateHistoryButtons();
+            syncControlStates();
         }
 
         function applySnapshotToBoard(snap) {
@@ -1111,10 +1415,29 @@
             colsInput.value = String(state.cols);
             resetSolutionUI();
             renderBoard();
-            updateHistoryButtons();
+            syncControlStates();
         }
 
         function performUndo() {
+            if (isGeneratingMate || isSolving || isLoadingImage) return;
+            if (mateMode) {
+                if (isMachineThinking) return;
+                if (mateHistory.length === 0) {
+                    setStatus('Chưa có nước đi nào để hoàn tác. Mode Mate: ' + sideLabel(mateSide) + ' đi — Lượt 1/' + mateTargetMoves + '.', 'info');
+                    return;
+                }
+                const prev = mateHistory.pop();
+                state = cloneState(prev.state);
+                mateMovesUsed = prev.movesUsed;
+                lastMoveHighlight = prev.lastMove ? { from: prev.lastMove.from, to: prev.lastMove.to } : null;
+                mateFinished = prev.finished;
+                mateWon = Boolean(prev.won);
+                selectedMateSquare = null;
+                syncControlStates();
+                renderBoard();
+                setStatus('Đã hoàn tác. Mode Mate: ' + sideLabel(mateSide) + ' đi — Lượt ' + (mateMovesUsed + 1) + '/' + mateTargetMoves + '.', 'info');
+                return;
+            }
             if (undoStack.length === 0) return;
             if (replaySnapshot) exitReplayMode();
             redoStack.push(cloneState(state));
@@ -1124,6 +1447,7 @@
         }
 
         function performRedo() {
+            if (mateMode || isGeneratingMate || isSolving || isLoadingImage) return;
             if (redoStack.length === 0) return;
             if (replaySnapshot) exitReplayMode();
             undoStack.push(cloneState(state));
@@ -1219,6 +1543,41 @@
             lastMoveHighlight = null;
         }
 
+        function getMateLegalMovesFrom(fromIdx) {
+            if (!mateMode || mateFinished || isMachineThinking) return [];
+            const piece = state.board[fromIdx];
+            if (!piece || piece[0] !== mateSide) return [];
+            const allMoves = generateLegalMoves(state, mateSide);
+            const out = [];
+            for (let i = 0; i < allMoves.length; i++) {
+                if (allMoves[i].from === fromIdx) out.push(allMoves[i]);
+            }
+            return out;
+        }
+
+        function cancelActiveDrag() {
+            if (activeDragCleanup) {
+                activeDragCleanup();
+                activeDragCleanup = null;
+            }
+        }
+
+        function exitMateMode() {
+            if (mateMachineTimer) {
+                clearTimeout(mateMachineTimer);
+                mateMachineTimer = null;
+            }
+            cancelActiveDrag();
+            isMachineThinking = false;
+            mateMode = false;
+            mateInitialSnapshot = null;
+            mateFinished = false;
+            mateWon = false;
+            mateHistory = [];
+            selectedMateSquare = null;
+            mateMovesUsed = 0;
+        }
+
         function renderBoard() {
             const rows = state.rows, cols = state.cols;
             const frag = document.createDocumentFragment();
@@ -1228,6 +1587,14 @@
             const grid = document.createElement('div');
             grid.className = 'chess-grid';
             grid.style.gridTemplateColumns = '22px repeat(' + cols + ', minmax(38px, 56px))';
+
+            const legalMap = new Map();
+            if (mateMode && selectedMateSquare !== null && !mateFinished && !isMachineThinking) {
+                const moves = getMateLegalMovesFrom(selectedMateSquare);
+                for (let i = 0; i < moves.length; i++) {
+                    legalMap.set(moves[i].to, moves[i]);
+                }
+            }
 
             for (let r = 0; r < rows; r++) {
                 const rankLabel = document.createElement('div');
@@ -1252,6 +1619,18 @@
                         span.className = 'chess-piece ' + (meta.color === 'w' ? 'is-white' : 'is-black');
                         span.textContent = meta.symbol;
                         cellBtn.appendChild(span);
+                        if (mateMode && !mateFinished && !isMachineThinking && meta.color === mateSide) {
+                            cellBtn.classList.add('is-mate-piece');
+                        }
+                    }
+
+                    if (mateMode && selectedMateSquare === idx) {
+                        cellBtn.classList.add('is-mate-selected');
+                    }
+
+                    const legalMove = legalMap.get(idx);
+                    if (legalMove) {
+                        cellBtn.classList.add(legalMove.captured ? 'is-legal-capture' : 'is-legal-target');
                     }
 
                     if (lastMoveHighlight && (lastMoveHighlight.from === idx || lastMoveHighlight.to === idx)) {
@@ -1384,22 +1763,226 @@
         }
 
         paletteEl.addEventListener('click', function (e) {
+            if (mateMode || isGeneratingMate || isSolving || isLoadingImage) return;
             const btn = e.target.closest('.chess-tool-btn[data-tool]');
             if (!btn) return;
             activeTool = btn.dataset.tool;
             renderPalette();
         });
 
-        boardHost.addEventListener('click', function (e) {
+        function executeMateUserMove(move) {
+            if (!mateMode || mateFinished || isMachineThinking) return;
+            mateHistory.push({
+                state: cloneState(state),
+                movesUsed: mateMovesUsed,
+                lastMove: lastMoveHighlight ? { from: lastMoveHighlight.from, to: lastMoveHighlight.to } : null,
+                finished: mateFinished,
+                won: mateWon
+            });
+
+            applyMove(state, move);
+            mateMovesUsed++;
+            lastMoveHighlight = { from: move.from, to: move.to };
+            selectedMateSquare = null;
+            renderBoard();
+
+            const defender = oppColor(mateSide);
+            const defMoves = generateLegalMoves(state, defender);
+            if (defMoves.length === 0) {
+                mateFinished = true;
+                if (isInCheck(state, defender)) {
+                    mateWon = true;
+                    syncControlStates();
+                    setStatus('Chính xác! Đại ca bấm Mate chơi để chơi tiếp', 'info');
+                } else {
+                    setStatus('Hòa cờ (máy hết nước đi nhưng không bị chiếu). Bấm Undo để đi lại hoặc Tìm nước chiếu bí để xem đáp án.', 'error');
+                }
+                return;
+            }
+
+            isMachineThinking = true;
+            mateMachineTimer = setTimeout(function () {
+                mateMachineTimer = null;
+                isMachineThinking = false;
+                if (!mateMode) return;
+
+                const remaining = mateTargetMoves - mateMovesUsed;
+                const reply = pickDefensiveMove(state, mateSide, remaining, defMoves);
+                if (reply) {
+                    applyMove(state, reply);
+                    lastMoveHighlight = { from: reply.from, to: reply.to };
+                }
+                renderBoard();
+
+                if (mateMovesUsed >= mateTargetMoves) {
+                    mateFinished = true;
+                    setStatus('Hết ' + mateTargetMoves + ' nước nhưng chưa chiếu bí được máy! Bấm Undo để đi lại hoặc Tìm nước chiếu bí để xem đáp án.', 'error');
+                    return;
+                }
+
+                const nextAttMoves = generateLegalMoves(state, mateSide);
+                if (nextAttMoves.length === 0) {
+                    mateFinished = true;
+                    const msg = isInCheck(state, mateSide)
+                        ? 'Bạn đã bị chiếu bí! Bấm Undo để đi lại.'
+                        : 'Hòa cờ (bạn hết nước đi hợp lệ). Bấm Undo để đi lại.';
+                    setStatus(msg, 'error');
+                    return;
+                }
+
+                setStatus('Mode Mate: ' + sideLabel(mateSide) + ' đi — Lượt ' + (mateMovesUsed + 1) + '/' + mateTargetMoves + '.', 'info');
+            }, 120);
+        }
+
+        boardHost.addEventListener('pointerdown', function (e) {
+            if (!mateMode || mateFinished || isMachineThinking) return;
+            if (e.button !== undefined && e.button !== 0) return;
+
             const cellBtn = e.target.closest('.chess-square');
             if (!cellBtn) return;
+            const fromIdx = parseInt(cellBtn.dataset.idx, 10);
+            const piece = state.board[fromIdx];
+            if (!piece || piece[0] !== mateSide) return;
+
+            const legalMoves = getMateLegalMovesFrom(fromIdx);
+            const startX = e.clientX;
+            const startY = e.clientY;
+            let isDragging = false;
+            let ghostEl = null;
+            let hoveredCell = null;
+            const legalByTo = new Map();
+            for (let i = 0; i < legalMoves.length; i++) {
+                legalByTo.set(legalMoves[i].to, legalMoves[i]);
+            }
+
+            function markLegalTargets(active) {
+                const squares = boardHost.querySelectorAll('.chess-square');
+                for (let i = 0; i < squares.length; i++) {
+                    const sq = squares[i];
+                    const sqIdx = parseInt(sq.dataset.idx, 10);
+                    if (active) {
+                        if (sqIdx === fromIdx) sq.classList.add('is-drag-source');
+                        const lm = legalByTo.get(sqIdx);
+                        if (lm) sq.classList.add(lm.captured ? 'is-legal-capture' : 'is-legal-target');
+                    } else {
+                        sq.classList.remove('is-drag-source', 'is-legal-target', 'is-legal-capture', 'is-drag-over');
+                    }
+                }
+            }
+
+            function cleanup() {
+                document.removeEventListener('pointermove', onPointerMove);
+                document.removeEventListener('pointerup', onPointerUp);
+                document.removeEventListener('pointercancel', onPointerCancel);
+                if (ghostEl && ghostEl.parentNode) ghostEl.parentNode.removeChild(ghostEl);
+                ghostEl = null;
+                if (hoveredCell) hoveredCell.classList.remove('is-drag-over');
+                hoveredCell = null;
+                markLegalTargets(false);
+                activeDragCleanup = null;
+            }
+
+            function onPointerMove(ev) {
+                const dx = ev.clientX - startX;
+                const dy = ev.clientY - startY;
+                if (!isDragging) {
+                    if (dx * dx + dy * dy < 25) return;
+                    isDragging = true;
+                    selectedMateSquare = null;
+                    markLegalTargets(true);
+
+                    const meta = PIECE_META[piece];
+                    ghostEl = document.createElement('span');
+                    ghostEl.className = 'chess-drag-ghost chess-piece ' + (meta.color === 'w' ? 'is-white' : 'is-black');
+                    ghostEl.textContent = meta.symbol;
+                    document.body.appendChild(ghostEl);
+                }
+
+                if (ghostEl) {
+                    ghostEl.style.left = ev.clientX + 'px';
+                    ghostEl.style.top = ev.clientY + 'px';
+                }
+
+                const elUnder = document.elementFromPoint(ev.clientX, ev.clientY);
+                const targetCell = elUnder ? elUnder.closest('.chess-square') : null;
+                const targetIdx = targetCell ? parseInt(targetCell.dataset.idx, 10) : -1;
+                const nextHovered = (targetCell && legalByTo.has(targetIdx)) ? targetCell : null;
+                if (hoveredCell && hoveredCell !== nextHovered) {
+                    hoveredCell.classList.remove('is-drag-over');
+                }
+                hoveredCell = nextHovered;
+                if (hoveredCell) hoveredCell.classList.add('is-drag-over');
+            }
+
+            function finishPointer(ev, cancelled) {
+                const wasDragging = isDragging;
+                let dropIdx = -1;
+                if (wasDragging && !cancelled) {
+                    const elUnder = document.elementFromPoint(ev.clientX, ev.clientY);
+                    const targetCell = elUnder ? elUnder.closest('.chess-square') : null;
+                    if (targetCell) dropIdx = parseInt(targetCell.dataset.idx, 10);
+                }
+                cleanup();
+
+                if (wasDragging) {
+                    suppressNextClick = true;
+                    setTimeout(function () { suppressNextClick = false; }, 0);
+                    const chosen = (!cancelled && legalByTo.has(dropIdx)) ? legalByTo.get(dropIdx) : null;
+                    if (chosen) {
+                        executeMateUserMove(chosen);
+                    } else {
+                        renderBoard();
+                    }
+                }
+            }
+
+            function onPointerUp(ev) { finishPointer(ev, false); }
+            function onPointerCancel(ev) { finishPointer(ev, true); }
+
+            cancelActiveDrag();
+            activeDragCleanup = cleanup;
+            document.addEventListener('pointermove', onPointerMove);
+            document.addEventListener('pointerup', onPointerUp);
+            document.addEventListener('pointercancel', onPointerCancel);
+        });
+
+        boardHost.addEventListener('click', function (e) {
+            if (suppressNextClick) {
+                suppressNextClick = false;
+                return;
+            }
+            const cellBtn = e.target.closest('.chess-square');
+            if (!cellBtn) return;
+            const idx = parseInt(cellBtn.dataset.idx, 10);
+
+            if (mateMode) {
+                if (mateFinished || isMachineThinking) return;
+                if (selectedMateSquare !== null) {
+                    const moves = getMateLegalMovesFrom(selectedMateSquare);
+                    for (let i = 0; i < moves.length; i++) {
+                        if (moves[i].to === idx) {
+                            executeMateUserMove(moves[i]);
+                            return;
+                        }
+                    }
+                }
+                const clickedPiece = state.board[idx];
+                if (clickedPiece && clickedPiece[0] === mateSide) {
+                    selectedMateSquare = (selectedMateSquare === idx) ? null : idx;
+                } else {
+                    selectedMateSquare = null;
+                }
+                renderBoard();
+                return;
+            }
+
+            if (isGeneratingMate || isSolving || isLoadingImage) return;
             if (replaySnapshot) {
                 exitReplayMode();
             }
             resetSolutionUI();
             setStatus('', '');
 
-            const idx = parseInt(cellBtn.dataset.idx, 10);
             const before = cloneState(state);
             if (activeTool === 'BLOCK') {
                 state.blocked[idx] = state.blocked[idx] ? 0 : 1;
@@ -1503,9 +2086,8 @@
                 setStatus('File không phải là hình ảnh.', 'error');
                 return;
             }
-            if (loadBtn) loadBtn.disabled = true;
-            if (fullBtn) fullBtn.disabled = true;
-            solveBtn.disabled = true;
+            isLoadingImage = true;
+            syncControlStates();
             setStatus('Đang đọc hình bàn cờ...', 'info');
             try {
                 await new Promise(function (resolve) { setTimeout(resolve, 20); });
@@ -1530,9 +2112,8 @@
             } catch (err) {
                 setStatus((err && err.message) ? err.message : 'Không đọc được hình bàn cờ.', 'error');
             } finally {
-                if (loadBtn) loadBtn.disabled = false;
-                if (fullBtn) fullBtn.disabled = false;
-                solveBtn.disabled = false;
+                isLoadingImage = false;
+                syncControlStates();
             }
         }
 
@@ -1567,6 +2148,18 @@
         }
 
         clearBtn.addEventListener('click', function () {
+            if (isGeneratingMate || isSolving || isLoadingImage) return;
+            if (mateMode) {
+                exitMateMode();
+                state = createState(state.rows, state.cols, [], []);
+                undoStack = [];
+                redoStack = [];
+                resetSolutionUI();
+                setStatus('Đã xóa bàn cờ và thoát Mode Mate.', 'info');
+                renderBoard();
+                syncControlStates();
+                return;
+            }
             if (replaySnapshot) exitReplayMode();
             const nextState = createState(state.rows, state.cols, [], []);
             if (!statesEqual(state, nextState)) {
@@ -1588,19 +2181,19 @@
             if (!(e.ctrlKey || e.metaKey) || e.altKey) return;
             const key = (e.key || '').toLowerCase();
             if (key === 'z' && !e.shiftKey) {
-                if (undoStack.length > 0) {
+                if (mateMode ? mateHistory.length > 0 : undoStack.length > 0) {
                     e.preventDefault();
                     performUndo();
                 }
             } else if (key === 'y' || (key === 'z' && e.shiftKey)) {
-                if (redoStack.length > 0) {
+                if (!mateMode && redoStack.length > 0) {
                     e.preventDefault();
                     performRedo();
                 }
             }
         });
 
-        solveBtn.addEventListener('click', function () {
+        function runBruteForceSolve() {
             if (replaySnapshot) {
                 exitReplayMode();
             }
@@ -1617,7 +2210,8 @@
             maxMovesInput.value = String(maxMoves);
             const side = getSideToMove();
 
-            solveBtn.disabled = true;
+            isSolving = true;
+            syncControlStates();
             setStatus('Đang vét cạn cây nước đi...', 'info');
 
             setTimeout(function () {
@@ -1626,7 +2220,8 @@
                     findAllFirstMoves: true,
                     bottomColor: state.fixedBottomColor || side
                 });
-                solveBtn.disabled = false;
+                isSolving = false;
+                syncControlStates();
 
                 if (!res.ok) {
                     resetSolutionUI();
@@ -1657,7 +2252,96 @@
                 setStatus('Tìm thấy ' + res.solutions.length + ' nước đầu chiếu bí được.', 'info');
                 selectSolution(0);
             }, 15);
+        }
+
+        solveBtn.addEventListener('click', function () {
+            if (isGeneratingMate || isSolving || isLoadingImage) return;
+            if (mateMode) {
+                const initialSnap = mateInitialSnapshot ? cloneState(mateInitialSnapshot) : cloneState(state);
+                const initialSide = mateSide;
+                const initialMoves = mateTargetMoves;
+                exitMateMode();
+                state = initialSnap;
+                rowsInput.value = String(state.rows);
+                colsInput.value = String(state.cols);
+                setSideToMove(initialSide);
+                maxMovesInput.value = String(initialMoves);
+                maxMovesInput.setAttribute('aria-invalid', 'false');
+                undoStack = [];
+                redoStack = [];
+                resetSolutionUI();
+                renderBoard();
+                syncControlStates();
+            }
+            runBruteForceSolve();
         });
+
+        if (mateBtn) {
+            mateBtn.addEventListener('click', function () {
+                if ((mateMode && !mateWon) || isGeneratingMate || isSolving || isLoadingImage) return;
+                if (mateMode) {
+                    exitMateMode();
+                    renderBoard();
+                }
+                if (replaySnapshot) exitReplayMode();
+
+                isGeneratingMate = true;
+                syncControlStates();
+                setStatus('Đang tạo thế cờ chiếu bí ngẫu nhiên...', 'info');
+
+                const gen = createMatePuzzleGenerator();
+
+                function runSlice() {
+                    const sliceStart = Date.now();
+                    let out = null;
+                    while (Date.now() - sliceStart < 60) {
+                        out = gen.step();
+                        if (out.done) break;
+                    }
+                    if (!out || !out.done) {
+                        setTimeout(runSlice, 0);
+                        return;
+                    }
+
+                    isGeneratingMate = false;
+                    const puzzle = out.puzzle;
+                    if (!puzzle) {
+                        syncControlStates();
+                        setStatus('Chưa tạo được thế cờ phù hợp, vui lòng bấm Mate lại.', 'error');
+                        return;
+                    }
+
+                    mateMode = true;
+                    mateInitialSnapshot = cloneState(puzzle.state);
+                    mateSide = puzzle.side;
+                    mateTargetMoves = puzzle.n;
+                    mateMovesUsed = 0;
+                    mateFinished = false;
+                    mateWon = false;
+                    mateHistory = [];
+                    selectedMateSquare = null;
+
+                    state = cloneState(puzzle.state);
+                    rowsInput.value = String(state.rows);
+                    colsInput.value = String(state.cols);
+                    setSideToMove(mateSide);
+                    maxMovesInput.value = String(mateTargetMoves);
+                    maxMovesInput.setAttribute('aria-invalid', 'false');
+                    undoStack = [];
+                    redoStack = [];
+                    resetSolutionUI();
+                    treeEl.innerHTML = '<div class="chess-tree-empty">Mode Mate: Kéo thả (hoặc chạm chọn) quân ' +
+                        sideLabel(mateSide) + ' để chiếu bí trong đúng ' + mateTargetMoves +
+                        ' nước. Bấm "Tìm nước chiếu bí" để đầu hàng &amp; giải vét cạn từ đầu.</div>';
+
+                    syncControlStates();
+                    renderBoard();
+                    setStatus('Mode Mate: ' + sideLabel(mateSide) + ' đi trước — chiếu bí trong ' + mateTargetMoves + ' nước (Lượt 1/' + mateTargetMoves + ').', 'info');
+                }
+
+                setTimeout(runSlice, 15);
+            });
+        }
 
         solutionTabsEl.addEventListener('click', function (e) {
             const pill = e.target.closest('.chess-sol-pill');
