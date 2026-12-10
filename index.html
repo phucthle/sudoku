@@ -122,7 +122,8 @@
     #message { min-height: 20px; font-size: 15px; color: #c62828; }
     #message.info { color: #2e7d32; }
     body.dragging #board,
-    body.dragging #killer-board { outline: 3px dashed #1a73e8; }
+    body.dragging #killer-board,
+    body.dragging #chess-board-host { outline: 3px dashed #1a73e8; }
 
     /* ---------- Killer Sudoku Styles ---------- */
     .killer-wrap {
@@ -140,6 +141,7 @@
         aspect-ratio: 1 / 1;
         background: #fff;
         border: 3px solid #2b3a55;
+        -webkit-user-select: none;
         user-select: none;
     }
     .k-cell {
@@ -183,6 +185,7 @@
         pointer-events: none;
         z-index: 2;
     }
+    .k-cell.is-cage-active .k-sum { background: rgba(238, 245, 254, 0.9); }
     .k-cell.is-selected .k-sum { background: rgba(207, 229, 251, 0.9); }
     .k-cell.conflict .k-sum { background: rgba(253, 224, 224, 0.9); }
     .k-input {
@@ -201,6 +204,11 @@
     }
     .k-input:focus { background: rgba(207, 229, 251, 0.55); }
     .k-input.solved { color: #1a73e8; }
+    #killer-board.is-cage-mode {
+        touch-action: none;
+        -webkit-user-select: none;
+        user-select: none;
+    }
     #killer-board.is-cage-mode .k-input {
         pointer-events: none;
         cursor: pointer;
@@ -443,8 +451,7 @@
         .chess-btn {
             min-height: 36px;
         }
-        .chess-tool-btn {
-            min-width: 40px;
+        .chess-palette-row .chess-tool-btn {
             height: 40px;
         }
     }
@@ -607,12 +614,14 @@
     }
     .chess-drag-ghost {
         position: fixed;
+        left: 0;
+        top: 0;
         pointer-events: none;
         z-index: 9999;
-        transform: translate(-50%, -50%);
+        transform: translate3d(0, 0, 0) translate(-50%, -50%);
         font-size: clamp(28px, 6.5vw, 40px);
         line-height: 1;
-        will-change: left, top;
+        will-change: transform;
         -webkit-user-select: none;
         user-select: none;
     }
@@ -736,17 +745,548 @@
         font-size: 12px;
         color: #5f6b7e;
     }
+
+    /* ---------- Sudoku / Killer Mode Toggle ---------- */
+    .sudoku-mode-group {
+        display: flex;
+        align-items: center;
+        width: fit-content;
+        margin: 0 auto 12px;
+        background: #eef2f7;
+        border: 1px solid #cbd3e2;
+        border-radius: 7px;
+        padding: 2px;
+        gap: 2px;
+    }
+    .sudoku-mode-btn {
+        min-width: 64px;
+        height: 28px;
+        padding: 0 12px;
+        font-size: 13px;
+        font-weight: bold;
+        border: none;
+        border-radius: 5px;
+        background: transparent;
+        color: #4a5568;
+        cursor: pointer;
+    }
+    .sudoku-mode-btn.is-active {
+        background: #1a73e8;
+        color: #fff;
+    }
+    .sudoku-mode-btn:focus-visible {
+        outline: 3px solid #f59e0b;
+        outline-offset: 2px;
+    }
+
+    /* ---------- Stock FTD Game Styles ---------- */
+    .stock-wrap {
+        width: min(100%, 760px);
+        margin: 0 auto;
+        display: flex;
+        flex-direction: column;
+        gap: 10px;
+    }
+    .stock-top-bar {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        gap: 8px;
+        background: #fff;
+        color: #1b2437;
+        padding: 8px 12px;
+        border-radius: 10px;
+        border: 1px solid #d2dae7;
+    }
+    .stock-top-actions {
+        display: flex;
+        align-items: center;
+        justify-content: flex-start;
+        gap: 6px;
+    }
+    .stock-top-center {
+        display: flex;
+        align-items: center;
+        justify-content: center;
+    }
+    .stock-btn {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        gap: 4px;
+        padding: 8px 14px;
+        font-size: 14px;
+        font-weight: bold;
+        line-height: 1;
+        border: none;
+        border-radius: 7px;
+        cursor: pointer;
+        color: #fff;
+        transition: filter 0.15s ease, opacity 0.15s ease;
+    }
+    .stock-btn:hover:not(:disabled) { filter: brightness(1.08); }
+    .stock-btn:disabled { opacity: 0.45; cursor: not-allowed; }
+    .stock-btn-start,
+    .stock-btn-reset {
+        width: 88px;
+        height: 34px;
+        padding: 0 10px;
+    }
+    .stock-btn-start { background: #1a73e8; }
+    .stock-btn-reset { background: #5f6b7e; }
+    .stock-speed-group {
+        display: inline-flex;
+        align-items: center;
+        background: #eef2f7;
+        border: 1px solid #cbd3e2;
+        border-radius: 7px;
+        padding: 2px;
+        gap: 2px;
+    }
+    .stock-speed-btn {
+        min-width: 46px;
+        height: 28px;
+        padding: 0 10px;
+        font-size: 13px;
+        font-weight: bold;
+        border: none;
+        border-radius: 5px;
+        background: transparent;
+        color: #4a5568;
+        cursor: pointer;
+    }
+    .stock-speed-btn.is-active {
+        background: #1a73e8;
+        color: #fff;
+    }
+    .stock-status-pills {
+        display: flex;
+        align-items: center;
+        justify-content: flex-end;
+        gap: 6px;
+        flex: 0 0 auto;
+        font-size: 12px;
+        font-weight: bold;
+    }
+    .stock-pill {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        height: 30px;
+        padding: 0 8px;
+        border-radius: 6px;
+        background: #f4f6fa;
+        border: 1px solid #d2dae7;
+        color: #1b2437;
+        white-space: nowrap;
+        font-size: 12px;
+        font-weight: bold;
+        font-variant-numeric: tabular-nums;
+    }
+    .stock-pill.is-timer {
+        width: 58px;
+        color: #0f2b5b;
+        background: #dbeafe;
+        border-color: #3b82f6;
+        font-size: 13px;
+    }
+    #stock-pp-pill {
+        width: 52px;
+    }
+    #stock-ftd-pill {
+        width: 118px;
+    }
+    .stock-t-badge {
+        display: inline-flex;
+        align-items: center;
+        justify-content: center;
+        min-width: 28px;
+        height: 22px;
+        padding: 0 6px;
+        border-radius: 5px;
+        font-size: 11px;
+        font-weight: bold;
+        white-space: nowrap;
+        border: 1px solid transparent;
+    }
+    .stock-t-badge.is-t0 {
+        color: #146c43;
+        background: #d1f4e0;
+        border-color: #75d1a3;
+    }
+    .stock-t-badge.is-t1 {
+        color: #9a5200;
+        background: #ffedd5;
+        border-color: #f5b971;
+    }
+    .stock-t-badge.is-t2 {
+        color: #475569;
+        background: #e2e8f0;
+        border-color: #cbd5e1;
+    }
+    .stock-positions {
+        border: 1px solid #d2dae7;
+        border-radius: 8px;
+        overflow: hidden;
+        background: #fafbfd;
+    }
+    .stock-pos-table {
+        width: 100%;
+        table-layout: fixed;
+        border-collapse: collapse;
+        font-size: 13px;
+    }
+    .stock-pos-table th {
+        background: #eef2f7;
+        color: #4a5568;
+        font-size: 12px;
+        font-weight: bold;
+        padding: 6px 10px;
+        border-bottom: 1px solid #d2dae7;
+        text-align: right;
+    }
+    .stock-pos-table th:nth-child(1),
+    .stock-pos-table td:nth-child(1) {
+        width: 34%;
+        text-align: left;
+    }
+    .stock-pos-table th:nth-child(2),
+    .stock-pos-table td:nth-child(2) {
+        width: 24%;
+        text-align: center;
+    }
+    .stock-pos-table th:nth-child(3),
+    .stock-pos-table td:nth-child(3) {
+        width: 42%;
+        text-align: right;
+    }
+    .stock-pos-table td {
+        padding: 6px 10px;
+        border-top: 1px solid #e6ebf2;
+        font-weight: bold;
+        color: #1b2437;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .stock-pos-qty-cell {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+    }
+    .stock-pos-pnl.is-profit { color: #1b8a5a; }
+    .stock-pos-pnl.is-loss { color: #c62828; }
+    .stock-pill.is-in {
+        color: #1b8a5a;
+        background: #eaf7f1;
+        border-color: #a7dec4;
+    }
+    .stock-pill.is-out { color: #5f6b7e; }
+    .stock-pill.is-pp {
+        color: #c25e00;
+        background: #fff5e6;
+        border-color: #ffd699;
+    }
+    .stock-chart-card {
+        background: #131722;
+        border: 1px solid #2a2e39;
+        border-radius: 10px;
+        overflow: hidden;
+        padding: 6px 6px 4px;
+    }
+    #stock-chart-canvas {
+        display: block;
+        width: 100%;
+        height: clamp(320px, 52vh, 430px);
+        touch-action: manipulation;
+        user-select: none;
+    }
+    .stock-legend {
+        display: flex;
+        flex-wrap: wrap;
+        align-items: center;
+        justify-content: center;
+        gap: 10px;
+        padding: 5px 6px 2px;
+        font-size: 11px;
+        color: #9598a1;
+        border-top: 1px solid #1e222d;
+    }
+    .stock-legend-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 4px;
+        white-space: nowrap;
+    }
+    .stock-controls {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        background: #fff;
+        border: 1px solid #d2dae7;
+        border-radius: 10px;
+        padding: 10px 12px;
+    }
+    .stock-row {
+        display: grid;
+        gap: 8px;
+        align-items: center;
+    }
+    .stock-row-trade {
+        grid-template-columns: 1fr 1fr;
+    }
+    .stock-btn-buy {
+        background: #1e9e68;
+        padding: 11px 16px;
+        font-size: 16px;
+    }
+    .stock-btn-sell {
+        background: #d93848;
+        padding: 11px 16px;
+        font-size: 16px;
+    }
+    .stock-row-nav,
+    .stock-row-pair {
+        grid-template-columns: 1fr 1fr;
+        gap: 12px;
+    }
+    .stock-field {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        min-width: 0;
+    }
+    .stock-field label,
+    .stock-field-lbl {
+        flex: 0 0 82px;
+        font-size: 13px;
+        font-weight: bold;
+        color: #4a5568;
+        white-space: nowrap;
+    }
+    .stock-row-pair .stock-field:last-child .stock-field-lbl {
+        flex: 0 0 72px;
+    }
+    .stock-input {
+        flex: 1;
+        min-width: 0;
+        padding: 7px 10px;
+        font-size: 15px;
+        font-weight: bold;
+        color: #1b2437;
+        background: #fff;
+        border: 1px solid #b8c2d4;
+        border-radius: 7px;
+        text-align: right;
+    }
+    .stock-input:disabled {
+        background: #eef2f7;
+        color: #4a5568;
+        cursor: not-allowed;
+    }
+    .stock-readonly {
+        flex: 1;
+        min-width: 0;
+        padding: 7px 10px;
+        font-size: 15px;
+        font-weight: bold;
+        color: #1b2437;
+        background: #f4f6fa;
+        border: 1px solid #d2dae7;
+        border-radius: 7px;
+        text-align: right;
+        white-space: nowrap;
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+    .stock-readonly.is-profit { color: #1b8a5a; }
+    .stock-readonly.is-loss { color: #c62828; }
+    .stock-pct-group {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+        width: 100%;
+    }
+    .stock-pct-btn {
+        width: 100%;
+        padding: 8px 6px;
+        font-size: 14px;
+        font-weight: bold;
+        color: #1b2437;
+        background: #f4f6fa;
+        border: 1px solid #b8c2d4;
+        border-radius: 7px;
+        cursor: pointer;
+        text-align: center;
+    }
+    .stock-pct-btn:hover { background: #e6ecf5; }
+    .stock-pct-btn.is-active {
+        background: #1a73e8;
+        border-color: #1a73e8;
+        color: #fff;
+    }
+    .stock-feedback {
+        min-height: 18px;
+        font-size: 13px;
+        font-weight: bold;
+        text-align: center;
+        color: #4a5568;
+    }
+    .stock-feedback.is-error { color: #c62828; }
+    .stock-feedback.is-ok { color: #1b8a5a; }
+    @media (max-width: 560px) {
+        .stock-wrap {
+            gap: 8px;
+        }
+        .stock-top-bar {
+            padding: 6px 8px;
+            gap: 5px;
+        }
+        .stock-btn-start,
+        .stock-btn-reset {
+            width: 66px;
+            height: 30px;
+            font-size: 12px;
+            padding: 0 6px;
+        }
+        .stock-speed-btn {
+            min-width: 36px;
+            height: 24px;
+            padding: 0 6px;
+            font-size: 11px;
+        }
+        .stock-pill {
+            height: 26px;
+            padding: 0 4px;
+            font-size: 11px;
+        }
+        .stock-pill.is-timer {
+            width: 48px;
+            font-size: 11px;
+        }
+        #stock-pp-pill {
+            width: 42px;
+        }
+        #stock-ftd-pill {
+            width: 102px;
+        }
+        .stock-t-badge {
+            height: 24px;
+            padding: 0 5px;
+            font-size: 10px;
+        }
+        #stock-chart-canvas {
+            height: 300px;
+        }
+        .stock-legend {
+            flex-wrap: nowrap;
+            justify-content: space-between;
+            gap: 3px;
+            padding: 4px 2px 2px;
+            font-size: 9px;
+        }
+        .stock-legend-item {
+            gap: 2px;
+        }
+        .stock-pos-table {
+            font-size: 12px;
+        }
+        .stock-pos-table th,
+        .stock-pos-table td {
+            padding: 5px 6px;
+        }
+        .stock-controls {
+            padding: 8px;
+            gap: 6px;
+        }
+        .stock-row-nav,
+        .stock-row-pair {
+            grid-template-columns: 1fr 1fr;
+            gap: 6px;
+        }
+        .stock-btn-buy,
+        .stock-btn-sell {
+            padding: 9px 10px;
+            font-size: 14px;
+        }
+        .stock-field {
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+        }
+        .stock-field label,
+        .stock-field-lbl {
+            flex: 0 0 60px;
+            font-size: 11px;
+        }
+        .stock-row-pair .stock-field:last-child .stock-field-lbl {
+            flex: 0 0 48px;
+        }
+        .stock-input,
+        .stock-readonly {
+            padding: 6px 5px;
+            font-size: 12px;
+        }
+        .stock-pct-group {
+            gap: 4px;
+        }
+        .stock-pct-btn {
+            padding: 6px 2px;
+            font-size: 11px;
+        }
+        .stock-feedback {
+            font-size: 11px;
+        }
+    }
+    @media (max-width: 420px) {
+        .stock-top-bar {
+            grid-template-columns: auto 1fr;
+            row-gap: 6px;
+        }
+        .stock-top-center {
+            justify-content: flex-end;
+        }
+        .stock-status-pills {
+            grid-column: 1 / -1;
+            justify-content: space-between;
+            width: 100%;
+        }
+        #stock-pp-pill {
+            width: auto;
+            min-width: 48px;
+            padding: 0 8px;
+        }
+        #stock-ftd-pill {
+            width: auto;
+            flex: 1 1 auto;
+            max-width: 160px;
+            padding: 0 8px;
+        }
+    }
+    @media (max-width: 390px) {
+        .stock-legend {
+            flex-wrap: wrap;
+            justify-content: center;
+            gap: 3px 6px;
+        }
+    }
 </style>
 </head>
 <body>
     <div class="app-tablist" role="tablist" aria-label="Chế độ giải">
         <button type="button" role="tab" class="app-tab" id="tab-btn-sudoku" aria-selected="true" tabindex="0">Sudoku</button>
-        <button type="button" role="tab" class="app-tab" id="tab-btn-killer" aria-selected="false" tabindex="-1">Killer</button>
+        <button type="button" role="tab" class="app-tab" id="tab-btn-stock" aria-selected="false" tabindex="-1">Stock</button>
         <button type="button" role="tab" class="app-tab" id="tab-btn-chess" aria-selected="false" tabindex="-1">Chess</button>
     </div>
 
     <section id="panel-sudoku" class="app-panel" role="tabpanel" aria-labelledby="tab-btn-sudoku">
-        <div class="sudoku-wrap">
+        <div id="sudoku-mode-group" class="sudoku-mode-group" role="group" aria-label="Chế độ Sudoku">
+            <button type="button" class="sudoku-mode-btn is-active" data-mode="classic" aria-pressed="true">Basic</button>
+            <button type="button" class="sudoku-mode-btn" data-mode="killer" aria-pressed="false">Killer</button>
+        </div>
+
+        <div id="sudoku-sub-classic" class="sudoku-wrap">
             <div id="board"></div>
             <div id="actions">
                 <button id="load-btn" type="button">Tải hình</button>
@@ -755,10 +1295,8 @@
             <input id="file-input" type="file" accept="image/*" hidden>
             <div id="message"></div>
         </div>
-    </section>
 
-    <section id="panel-killer" class="app-panel" role="tabpanel" aria-labelledby="tab-btn-killer" hidden>
-        <div class="killer-wrap">
+        <div id="panel-killer" class="killer-wrap" hidden>
             <div id="killer-board"></div>
             <div class="killer-toolbar">
                 <button type="button" id="killer-mode-cage" class="killer-btn" aria-pressed="false">Chọn lồng</button>
@@ -780,6 +1318,98 @@
             </div>
             <input id="killer-file-input" type="file" accept="image/*" hidden>
             <div id="killer-message"></div>
+        </div>
+    </section>
+
+    <section id="panel-stock" class="app-panel" role="tabpanel" aria-labelledby="tab-btn-stock" hidden>
+        <div class="stock-wrap">
+            <div class="stock-top-bar">
+                <div class="stock-top-actions">
+                    <button type="button" id="stock-start-btn" class="stock-btn stock-btn-start">&#9654; Start</button>
+                    <button type="button" id="stock-reset-btn" class="stock-btn stock-btn-reset">&#8634; Reset</button>
+                </div>
+                <div class="stock-top-center">
+                    <div id="stock-speed-group" class="stock-speed-group" role="group" aria-label="Tốc độ nến">
+                        <button type="button" class="stock-speed-btn is-active" data-sec="15" aria-pressed="true">15s</button>
+                        <button type="button" class="stock-speed-btn" data-sec="30" aria-pressed="false">30s</button>
+                    </div>
+                    <span id="stock-timer-pill" class="stock-pill is-timer" hidden>00:15</span>
+                </div>
+                <div class="stock-status-pills">
+                    <span id="stock-pp-pill" class="stock-pill is-pp">PP: 0</span>
+                    <span id="stock-ftd-pill" class="stock-pill is-out">FTD: Chờ</span>
+                </div>
+            </div>
+
+            <div class="stock-chart-card">
+                <canvas id="stock-chart-canvas" aria-label="Biểu đồ nến CHL và khối lượng FTD"></canvas>
+                <div class="stock-legend">
+                    <span class="stock-legend-item"><span style="color:#2196f3;">&#9650;</span> Day 1</span>
+                    <span class="stock-legend-item"><span style="color:#00e676;">&#9650;</span> FTD Vừa</span>
+                    <span class="stock-legend-item"><span style="color:#c04eff;">&#9650;</span> FTD Mạnh</span>
+                    <span class="stock-legend-item"><span style="color:#ff9800;">&#9660;</span> PP1</span>
+                    <span class="stock-legend-item"><span style="color:#ff3d57;">&#9660;</span> Bán</span>
+                    <span class="stock-legend-item"><span style="color:#4caf50;">&#8212;</span> MA20</span>
+                    <span class="stock-legend-item"><span style="color:#f06292;">&#8212;</span> MA50</span>
+                    <span class="stock-legend-item"><span style="color:#2962ff;">&#8212;</span> MA_V20</span>
+                </div>
+            </div>
+
+            <div class="stock-controls">
+                <div id="stock-trade-row" class="stock-row stock-row-trade">
+                    <button type="button" id="stock-buy-btn" class="stock-btn stock-btn-buy" disabled>MUA</button>
+                    <button type="button" id="stock-sell-btn" class="stock-btn stock-btn-sell" disabled>BÁN</button>
+                </div>
+
+                <div class="stock-row stock-row-nav">
+                    <div class="stock-field">
+                        <label for="stock-nav-input">NAV</label>
+                        <input id="stock-nav-input" class="stock-input" type="text" inputmode="numeric" maxlength="16" autocomplete="off" value="200.000.000">
+                    </div>
+                    <div class="stock-pct-group" role="group" aria-label="Tỷ lệ phần trăm giao dịch">
+                        <button type="button" class="stock-pct-btn" data-pct="0.25" aria-pressed="false">25%</button>
+                        <button type="button" class="stock-pct-btn" data-pct="0.5" aria-pressed="false">50%</button>
+                        <button type="button" class="stock-pct-btn is-active" data-pct="1" aria-pressed="true">100%</button>
+                    </div>
+                </div>
+
+                <div class="stock-row stock-row-pair">
+                    <div class="stock-field">
+                        <span class="stock-field-lbl">NAV còn lại</span>
+                        <div id="stock-nav-remain" class="stock-readonly">200.000.000</div>
+                    </div>
+                    <div class="stock-field">
+                        <span class="stock-field-lbl">Số lượng</span>
+                        <div id="stock-qty" class="stock-readonly">0 cp</div>
+                    </div>
+                </div>
+
+                <div class="stock-row stock-row-pair">
+                    <div class="stock-field">
+                        <span class="stock-field-lbl">Tiền lời</span>
+                        <div id="stock-profit" class="stock-readonly">0</div>
+                    </div>
+                    <div class="stock-field">
+                        <span class="stock-field-lbl">% Win</span>
+                        <div id="stock-winrate" class="stock-readonly">0.0%</div>
+                    </div>
+                </div>
+
+                <div id="stock-positions" class="stock-positions" hidden>
+                    <table class="stock-pos-table" aria-label="Danh mục cổ phiếu theo T0 T1 T2">
+                        <thead>
+                            <tr>
+                                <th>Khối lượng</th>
+                                <th>Giá mua</th>
+                                <th>Lời / Lỗ</th>
+                            </tr>
+                        </thead>
+                        <tbody id="stock-positions-body"></tbody>
+                    </table>
+                </div>
+
+                <div id="stock-feedback" class="stock-feedback" role="status" aria-live="polite"></div>
+            </div>
         </div>
     </section>
 
@@ -858,19 +1488,44 @@ document.addEventListener('DOMContentLoaded', function () {
     'use strict';
 
     const tabSudoku = document.getElementById('tab-btn-sudoku');
-    const tabKiller = document.getElementById('tab-btn-killer');
+    const tabStock = document.getElementById('tab-btn-stock');
     const tabChess = document.getElementById('tab-btn-chess');
     const panelSudoku = document.getElementById('panel-sudoku');
-    const panelKiller = document.getElementById('panel-killer');
+    const panelStock = document.getElementById('panel-stock');
     const panelChess = document.getElementById('panel-chess');
+    const panelKiller = document.getElementById('panel-killer');
+    const sudokuSubClassic = document.getElementById('sudoku-sub-classic');
+    const sudokuModeButtons = Array.from(panelSudoku.querySelectorAll('.sudoku-mode-btn'));
+
     const tabEntries = [
         { btn: tabSudoku, panel: panelSudoku },
-        { btn: tabKiller, panel: panelKiller },
+        { btn: tabStock, panel: panelStock },
         { btn: tabChess, panel: panelChess }
     ];
     const tabButtons = tabEntries.map(function (entry) { return entry.btn; });
 
+    function setSudokuSubMode(isKiller) {
+        const killerActive = !!isKiller;
+        sudokuSubClassic.hidden = killerActive;
+        panelKiller.hidden = !killerActive;
+        sudokuModeButtons.forEach(function (btn) {
+            const active = (btn.dataset.mode === 'killer') === killerActive;
+            btn.classList.toggle('is-active', active);
+            btn.setAttribute('aria-pressed', active ? 'true' : 'false');
+        });
+    }
+
+    sudokuModeButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            setSudokuSubMode(btn.dataset.mode === 'killer');
+        });
+    });
+
+    let activeTabBtn = tabSudoku;
+
     function activateTab(selectedBtn, moveFocus) {
+        const prevBtn = activeTabBtn;
+        activeTabBtn = selectedBtn;
         tabEntries.forEach(function (entry) {
             const active = entry.btn === selectedBtn;
             entry.btn.setAttribute('aria-selected', active ? 'true' : 'false');
@@ -879,6 +1534,16 @@ document.addEventListener('DOMContentLoaded', function () {
         });
         selectedBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
         if (moveFocus) selectedBtn.focus();
+        if (prevBtn !== selectedBtn) {
+            if (prevBtn === tabStock) {
+                panelStock.dispatchEvent(new CustomEvent('stock:hidden'));
+            } else if (prevBtn === tabChess) {
+                panelChess.dispatchEvent(new CustomEvent('chess:hidden'));
+            }
+        }
+        if (selectedBtn === tabStock) {
+            panelStock.dispatchEvent(new CustomEvent('stock:shown'));
+        }
     }
 
     tabButtons.forEach(function (btn, idx) {
@@ -1041,16 +1706,17 @@ document.addEventListener('DOMContentLoaded', function () {
 
     solveBtn.addEventListener('click', onSolve);
 
-    /* ---------- Nhận diện số từ hình ảnh (canvas, không thư viện) ---------- */
+    /* ---------- Nhận diện số từ hình ảnh (canvas, dùng chung Classic & Killer) ---------- */
     const TW = 16, TH = 24;
     const MAX_SIDE = 1800;
-    let templates = null;
+    let templateCache = null;
 
     function normalizeMask(mask, w, h) {
         let x0 = w, y0 = h, x1 = -1, y1 = -1;
         for (let y = 0; y < h; y++) {
+            const rowOff = y * w;
             for (let x = 0; x < w; x++) {
-                if (!mask[y * w + x]) continue;
+                if (!mask[rowOff + x]) continue;
                 if (x < x0) x0 = x;
                 if (x > x1) x1 = x;
                 if (y < y0) y0 = y;
@@ -1064,17 +1730,22 @@ document.addEventListener('DOMContentLoaded', function () {
         const ox = (TW - bw * s) / 2, oy = (TH - bh * s) / 2;
         const out = new Float32Array(TW * TH);
         for (let ty = 0; ty < TH; ty++) {
+            const sy0 = y0 + (ty - oy) / s, sy1 = y0 + (ty + 1 - oy) / s;
+            const yStart = Math.max(y0, Math.floor(sy0));
+            const yEnd = Math.min(y1 + 1, Math.ceil(sy1));
             for (let tx = 0; tx < TW; tx++) {
                 const sx0 = x0 + (tx - ox) / s, sx1 = x0 + (tx + 1 - ox) / s;
-                const sy0 = y0 + (ty - oy) / s, sy1 = y0 + (ty + 1 - oy) / s;
+                const xStart = Math.max(x0, Math.floor(sx0));
+                const xEnd = Math.min(x1 + 1, Math.ceil(sx1));
                 let sum = 0;
-                for (let y = Math.floor(sy0); y < Math.ceil(sy1); y++) {
-                    if (y < y0 || y > y1) continue;
+                for (let y = yStart; y < yEnd; y++) {
                     const wy = Math.min(y + 1, sy1) - Math.max(y, sy0);
-                    for (let x = Math.floor(sx0); x < Math.ceil(sx1); x++) {
-                        if (x < x0 || x > x1) continue;
-                        const wx = Math.min(x + 1, sx1) - Math.max(x, sx0);
-                        if (mask[y * w + x]) sum += wx * wy;
+                    const rowOff = y * w;
+                    for (let x = xStart; x < xEnd; x++) {
+                        if (mask[rowOff + x]) {
+                            const wx = Math.min(x + 1, sx1) - Math.max(x, sx0);
+                            sum += wx * wy;
+                        }
                     }
                 }
                 out[ty * TW + tx] = sum / ((sx1 - sx0) * (sy1 - sy0));
@@ -1083,55 +1754,96 @@ document.addEventListener('DOMContentLoaded', function () {
         return out;
     }
 
-    function buildTemplates() {
+    function isDuplicateFeat(list, digit, feat) {
+        const len = feat.length;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].digit !== digit) continue;
+            const other = list[i].feat;
+            let dist = 0;
+            for (let k = 0; k < len; k++) {
+                const diff = feat[k] - other[k];
+                dist += diff * diff;
+                if (dist >= 1e-4) break;
+            }
+            if (dist < 1e-4) return true;
+        }
+        return false;
+    }
+
+    function getOcrTemplates() {
+        if (templateCache) return templateCache;
         const fonts = ['Arial', 'Helvetica', 'Segoe UI', 'Roboto', 'Verdana', 'Tahoma', 'Lato', 'DejaVu Sans', 'sans-serif', 'system-ui', 'Georgia', 'Times New Roman', 'serif'];
         const weights = ['300', '400', '600', '700'];
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 160;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        const list = [];
-        fonts.forEach(function (font) {
-            weights.forEach(function (weight) {
-                for (let d = 1; d <= 9; d++) {
+        const mask = new Uint8Array(160 * 160);
+        const all = [];
+        const nonZero = [];
+        for (let fi = 0; fi < fonts.length; fi++) {
+            const font = fonts[fi];
+            const isGeneric = font === 'sans-serif' || font === 'serif' || font === 'system-ui';
+            for (let wi = 0; wi < weights.length; wi++) {
+                const weight = weights[wi];
+                const fontSpec = isGeneric
+                    ? (weight + ' 100px ' + font)
+                    : (weight + ' 100px "' + font + '", sans-serif');
+                for (let d = 0; d <= 9; d++) {
                     ctx.fillStyle = '#fff';
                     ctx.fillRect(0, 0, 160, 160);
                     ctx.fillStyle = '#000';
-                    ctx.font = weight + ' 100px "' + font + '", sans-serif';
-                    if (font === 'sans-serif' || font === 'serif' || font === 'system-ui') {
-                        ctx.font = weight + ' 100px ' + font;
-                    }
+                    ctx.font = fontSpec;
                     ctx.textBaseline = 'alphabetic';
                     ctx.fillText(String(d), 30, 125);
                     const px = ctx.getImageData(0, 0, 160, 160).data;
-                    const mask = new Uint8Array(160 * 160);
                     for (let i = 0; i < mask.length; i++) mask[i] = px[i * 4] < 128 ? 1 : 0;
                     const feat = normalizeMask(mask, 160, 160);
-                    if (feat) list.push({ digit: d, feat: feat });
+                    if (feat && !isDuplicateFeat(all, d, feat)) {
+                        const entry = { digit: d, feat: feat };
+                        all.push(entry);
+                        if (d !== 0) nonZero.push(entry);
+                    }
                 }
-            });
-        });
-        return list;
+            }
+        }
+        templateCache = { all: all, nonZero: nonZero };
+        return templateCache;
+    }
+
+    function classifyWithScore(feat, allowZero) {
+        const cache = getOcrTemplates();
+        const list = allowZero ? cache.all : cache.nonZero;
+        let best = -1, bestDist = Infinity;
+        const len = feat.length;
+        for (let i = 0; i < list.length; i++) {
+            const t = list[i];
+            const tf = t.feat;
+            let dist = 0;
+            for (let k = 0; k < len; k++) {
+                const diff = feat[k] - tf[k];
+                dist += diff * diff;
+                if (dist >= bestDist) break;
+            }
+            if (dist < bestDist) {
+                bestDist = dist;
+                best = t.digit;
+            }
+        }
+        return { digit: best, dist: bestDist };
     }
 
     function classify(feat) {
-        let best = 0, bestDist = Infinity;
-        templates.forEach(function (t) {
-            let dist = 0;
-            for (let i = 0; i < feat.length; i++) {
-                const diff = feat[i] - t.feat[i];
-                dist += diff * diff;
-            }
-            if (dist < bestDist) { bestDist = dist; best = t.digit; }
-        });
-        return best;
+        const res = classifyWithScore(feat, false);
+        return res.digit >= 1 ? res.digit : 0;
     }
 
-    function loadImageData(file) {
+    function loadImageData(file, maxSide) {
+        const limit = maxSide || MAX_SIDE;
         return new Promise(function (resolve, reject) {
             const url = URL.createObjectURL(file);
             const img = new Image();
             img.onload = function () {
-                const scale = Math.min(1, MAX_SIDE / Math.max(img.naturalWidth, img.naturalHeight));
+                const scale = Math.min(1, limit / Math.max(img.naturalWidth, img.naturalHeight));
                 const w = Math.max(1, Math.round(img.naturalWidth * scale));
                 const h = Math.max(1, Math.round(img.naturalHeight * scale));
                 const canvas = document.createElement('canvas');
@@ -1160,6 +1872,31 @@ document.addEventListener('DOMContentLoaded', function () {
         }
         return gray;
     }
+
+    function medianGray(values) {
+        const hist = new Uint32Array(256);
+        const len = values.length;
+        for (let i = 0; i < len; i++) hist[values[i]]++;
+        const half = len >> 1;
+        let acc = 0;
+        for (let v = 0; v < 256; v++) {
+            acc += hist[v];
+            if (acc > half) return v;
+        }
+        return 255;
+    }
+
+    window.__sudokuOcrShared = {
+        TW: TW,
+        TH: TH,
+        MAX_SIDE: MAX_SIDE,
+        normalizeMask: normalizeMask,
+        getOcrTemplates: getOcrTemplates,
+        classifyWithScore: classifyWithScore,
+        loadImageData: loadImageData,
+        toGray: toGray,
+        medianGray: medianGray
+    };
 
     function findSpan(profile, total) {
         const max = Math.max.apply(null, profile);
@@ -1206,7 +1943,7 @@ document.addEventListener('DOMContentLoaded', function () {
         for (let y = 0; y < ch; y++) {
             for (let x = 0; x < cw; x++) values[y * cw + x] = gray[(ya + y) * w + xa + x];
         }
-        const bg = Array.from(values).sort(function (a, b) { return a - b; })[values.length >> 1];
+        const bg = medianGray(values);
         const thr = Math.min(bg - 60, 150);
         const mask = new Uint8Array(cw * ch);
         for (let i = 0; i < mask.length; i++) mask[i] = values[i] < thr ? 1 : 0;
@@ -1249,17 +1986,21 @@ document.addEventListener('DOMContentLoaded', function () {
         return feat ? classify(feat) : 0;
     }
 
+    let isLoadingClassic = false;
+
     async function loadImage(file) {
+        if (isLoadingClassic) return;
         if (!file || file.type.indexOf('image/') !== 0) {
             showMessage('File không phải là hình ảnh.');
             return;
         }
+        isLoadingClassic = true;
         loadBtn.disabled = true;
         solveBtn.disabled = true;
         showMessage('Đang đọc hình...', true);
         try {
             await new Promise(function (resolve) { setTimeout(resolve, 20); });
-            if (!templates) templates = buildTemplates();
+            getOcrTemplates();
             const imageData = await loadImageData(file);
             const gray = toGray(imageData);
             const grid = detectGrid(gray, imageData.width, imageData.height);
@@ -1274,6 +2015,7 @@ document.addEventListener('DOMContentLoaded', function () {
         } catch (err) {
             showMessage(err.message || 'Không đọc được hình.');
         } finally {
+            isLoadingClassic = false;
             loadBtn.disabled = false;
             solveBtn.disabled = false;
         }
@@ -1281,44 +2023,60 @@ document.addEventListener('DOMContentLoaded', function () {
 
     loadBtn.addEventListener('click', function () { fileInput.click(); });
     fileInput.addEventListener('change', function () {
-        loadImage(fileInput.files[0]);
+        if (fileInput.files && fileInput.files.length) {
+            loadImage(fileInput.files[0]);
+        }
         fileInput.value = '';
     });
 
     function handleDroppedImage(file) {
-        if (!panelSudoku.hidden) loadImage(file);
-        else if (!panelKiller.hidden) {
-            panelKiller.dispatchEvent(new CustomEvent('killer:loadimage', { detail: file }));
+        if (!panelSudoku.hidden) {
+            if (!panelKiller.hidden) {
+                panelKiller.dispatchEvent(new CustomEvent('killer:loadimage', { detail: file }));
+            } else {
+                loadImage(file);
+            }
         } else if (!panelChess.hidden) {
             panelChess.dispatchEvent(new CustomEvent('chess:loadimage', { detail: file }));
         }
     }
 
     document.addEventListener('paste', function (e) {
-        if (panelSudoku.hidden && panelKiller.hidden && panelChess.hidden) return;
+        if (panelSudoku.hidden && panelChess.hidden) return;
         const items = Array.from(e.clipboardData ? e.clipboardData.items : []);
         const item = items.find(function (it) { return it.type.indexOf('image/') === 0; });
         if (item) handleDroppedImage(item.getAsFile());
     });
 
+    let dragDepth = 0;
+    document.addEventListener('dragenter', function (e) {
+        if (panelSudoku.hidden && panelChess.hidden) return;
+        dragDepth++;
+        document.body.classList.add('dragging');
+    });
     document.addEventListener('dragover', function (e) {
-        if (panelSudoku.hidden && panelKiller.hidden && panelChess.hidden) return;
+        if (panelSudoku.hidden && panelChess.hidden) return;
         e.preventDefault();
         document.body.classList.add('dragging');
     });
     document.addEventListener('dragleave', function () {
-        document.body.classList.remove('dragging');
+        dragDepth = Math.max(0, dragDepth - 1);
+        if (dragDepth === 0) {
+            document.body.classList.remove('dragging');
+        }
     });
     document.addEventListener('drop', function (e) {
-        if (panelSudoku.hidden && panelKiller.hidden && panelChess.hidden) return;
-        e.preventDefault();
+        dragDepth = 0;
         document.body.classList.remove('dragging');
+        if (panelSudoku.hidden && panelChess.hidden) return;
+        e.preventDefault();
         if (e.dataTransfer.files.length) handleDroppedImage(e.dataTransfer.files[0]);
     });
 });
 </script>
 <script src="./killer-solver.js"></script>
 <script src="./chess-solver.js"></script>
+<script src="./stock-game.js"></script>
 <script src="./pwa-updater.js"></script>
 </body>
 </html>

@@ -61,16 +61,58 @@
         return MAX_SUM[((mask10 >> 1) & 511) * 10 + count];
     }
 
+    const ROW_OF = new Uint8Array(81);
+    const COL_OF = new Uint8Array(81);
+    const BOX_OF = new Uint8Array(81);
+    const PEERS = new Array(81);
+    const UNITS = new Array(27);
+
+    (function initGeometry() {
+        for (let i = 0; i < 81; i++) {
+            const r = Math.floor(i / 9);
+            const c = i % 9;
+            ROW_OF[i] = r;
+            COL_OF[i] = c;
+            BOX_OF[i] = Math.floor(r / 3) * 3 + Math.floor(c / 3);
+        }
+        for (let i = 0; i < 81; i++) {
+            const r = ROW_OF[i], c = COL_OF[i];
+            const br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
+            const set = new Set();
+            for (let t = 0; t < 9; t++) {
+                set.add(r * 9 + t);
+                set.add(t * 9 + c);
+                set.add((br + Math.floor(t / 3)) * 9 + (bc + (t % 3)));
+            }
+            set.delete(i);
+            PEERS[i] = Uint8Array.from(set);
+        }
+        for (let u = 0; u < 9; u++) {
+            const rowU = new Uint8Array(9);
+            const colU = new Uint8Array(9);
+            const boxU = new Uint8Array(9);
+            const br = Math.floor(u / 3) * 3, bc = (u % 3) * 3;
+            for (let t = 0; t < 9; t++) {
+                rowU[t] = u * 9 + t;
+                colU[t] = t * 9 + u;
+                boxU[t] = (br + Math.floor(t / 3)) * 9 + (bc + (t % 3));
+            }
+            UNITS[u] = rowU;
+            UNITS[9 + u] = colU;
+            UNITS[18 + u] = boxU;
+        }
+    })();
+
     function boxOf(idx) {
-        return Math.floor(idx / 27) * 3 + Math.floor((idx % 9) / 3);
+        return BOX_OF[idx];
     }
 
     function rowOf(idx) {
-        return Math.floor(idx / 9);
+        return ROW_OF[idx];
     }
 
     function colOf(idx) {
-        return idx % 9;
+        return COL_OF[idx];
     }
 
     /**
@@ -99,6 +141,8 @@
 
         // Cage integrity checks
         const seen = new Uint8Array(81);
+        let coveredCount = 0;
+        let totalCageSum = 0;
         for (let k = 0; k < cages.length; k++) {
             const cage = cages[k];
             if (!cage.cells || cage.cells.length === 0) continue;
@@ -114,12 +158,14 @@
                     return { ok: false, badCells: badCells, badCages: badCages, message: 'Có ô thuộc nhiều hơn một lồng.' };
                 }
                 seen[idx] = 1;
+                coveredCount++;
             }
             if (!Number.isInteger(cage.sum) || cage.sum < 1 || cage.sum > 45) {
                 badCages.add(k);
                 cage.cells.forEach(function (idx) { badCells.add(idx); });
                 return { ok: false, badCells: badCells, badCages: badCages, message: 'Có lồng chưa có tổng hợp lệ (1–45).' };
             }
+            totalCageSum += cage.sum;
             if (COMBOS[cage.cells.length][cage.sum].length === 0) {
                 badCages.add(k);
                 cage.cells.forEach(function (idx) { badCells.add(idx); });
@@ -171,6 +217,10 @@
             }
         }
 
+        if (coveredCount === 81 && totalCageSum !== 405) {
+            return { ok: false, badCells: badCells, badCages: badCages, message: 'Tổng tất cả các lồng (' + totalCageSum + ') phải bằng 405.' };
+        }
+
         return { ok: true, badCells: badCells, badCages: badCages, message: '' };
     }
 
@@ -195,23 +245,40 @@
     /**
      * Derive virtual "innie / outie" cages using the Rule of 45 across rows, columns, and boxes
      * when all 81 cells are covered by valid cages.
+     * Also detects provable Rule-of-45 contradictions early.
      */
     function buildDerivedCages(cages, cellToCage) {
         for (let i = 0; i < 81; i++) {
-            if (cellToCage[i] < 0) return [];
+            if (cellToCage[i] < 0) return { derived: [], contradiction: false };
         }
 
         const derived = [];
         const sigSet = new Set();
+        let contradiction = false;
         cages.forEach(function (cage) {
             const sorted = cage.cells.slice().sort(function (a, b) { return a - b; });
             sigSet.add(sorted.join(',') + '=' + cage.sum);
         });
 
         function tryAddVirtual(cells, sum) {
-            if (cells.length === 0 || cells.length > 4) return;
-            if (sum < 1 || sum > 45 || COMBOS[cells.length][sum].length === 0) return;
-            if (!areDistinctCells(cells, cellToCage)) return;
+            if (contradiction) return;
+            const len = cells.length;
+            if (len === 0) {
+                if (sum !== 0) contradiction = true;
+                return;
+            }
+            if (sum < len || sum > len * 9) {
+                contradiction = true;
+                return;
+            }
+            const distinct = areDistinctCells(cells, cellToCage);
+            if (distinct) {
+                if (len > 9 || sum < 1 || sum > 45 || COMBOS[len][sum].length === 0) {
+                    contradiction = true;
+                    return;
+                }
+            }
+            if (len > 4 || !distinct) return;
             const sorted = cells.slice().sort(function (a, b) { return a - b; });
             const sig = sorted.join(',') + '=' + sum;
             if (sigSet.has(sig)) return;
@@ -247,12 +314,14 @@
             }
         }
 
-        regions.forEach(function (reg) {
-            const inReg = new Uint8Array(81);
-            reg.cells.forEach(function (idx) { inReg[idx] = 1; });
+        const inReg = new Uint8Array(81);
+        for (let rIdx = 0; rIdx < regions.length && !contradiction; rIdx++) {
+            const reg = regions[rIdx];
+            inReg.fill(0);
+            for (let t = 0; t < reg.cells.length; t++) inReg[reg.cells[t]] = 1;
 
             const touchedCages = new Set();
-            reg.cells.forEach(function (idx) { touchedCages.add(cellToCage[idx]); });
+            for (let t = 0; t < reg.cells.length; t++) touchedCages.add(cellToCage[reg.cells[t]]);
 
             // Innies: cages wholly inside reg
             let insideSum = 0;
@@ -281,9 +350,9 @@
                 });
             });
             tryAddVirtual(outieCells, totalTouchedSum - reg.target);
-        });
+        }
 
-        return derived;
+        return { derived: derived, contradiction: contradiction };
     }
 
     /**
@@ -293,7 +362,8 @@
     function solveKiller(inputGrid, rawCages, options) {
         const opts = options || {};
         const maxNodes = opts.maxNodes || 1500000;
-        const grid = inputGrid.slice();
+        const grid = new Uint8Array(81);
+        for (let i = 0; i < 81; i++) grid[i] = inputGrid[i] || 0;
 
         const cages = (rawCages || []).filter(function (c) {
             return c && Array.isArray(c.cells) && c.cells.length > 0;
@@ -303,7 +373,7 @@
 
         const conflictCheck = findKillerConflicts(grid, cages);
         if (!conflictCheck.ok) {
-            return { solved: false, grid: grid, nodes: 0, aborted: false, error: conflictCheck.message };
+            return { solved: false, grid: Array.from(inputGrid), nodes: 0, aborted: false, error: conflictCheck.message };
         }
 
         const primaryCageOf = new Int16Array(81).fill(-1);
@@ -313,8 +383,12 @@
             }
         }
 
-        const derived = buildDerivedCages(cages, primaryCageOf);
-        const allCages = cages.concat(derived);
+        const derivedRes = buildDerivedCages(cages, primaryCageOf);
+        if (derivedRes.contradiction) {
+            return { solved: false, grid: Array.from(inputGrid), nodes: 0, aborted: false, error: 'Tổng các lồng mâu thuẫn quy tắc 45 (vô nghiệm).' };
+        }
+
+        const allCages = cages.concat(derivedRes.derived);
         const cellCages = Array.from({ length: 81 }, function () { return []; });
         for (let k = 0; k < allCages.length; k++) {
             for (let t = 0; t < allCages[k].cells.length; t++) {
@@ -329,6 +403,8 @@
         const cageUsed = new Uint16Array(cageCount);
         const cageCurSum = new Uint8Array(cageCount);
         const cageRem = new Uint8Array(cageCount);
+        const cageDirty = new Uint8Array(cageCount);
+        cageDirty.fill(1);
         const cand = new Uint16Array(81);
 
         for (let k = 0; k < cageCount; k++) {
@@ -339,15 +415,15 @@
             const v = grid[i];
             if (v) {
                 const bit = 1 << v;
-                rows[rowOf(i)] |= bit;
-                cols[colOf(i)] |= bit;
-                boxes[boxOf(i)] |= bit;
+                rows[ROW_OF[i]] |= bit;
+                cols[COL_OF[i]] |= bit;
+                boxes[BOX_OF[i]] |= bit;
                 cand[i] = bit;
                 const list = cellCages[i];
                 for (let j = 0; j < list.length; j++) {
                     const k = list[j];
                     if (cageUsed[k] & bit) {
-                        return { solved: false, grid: grid, nodes: 0, aborted: false };
+                        return { solved: false, grid: Array.from(inputGrid), nodes: 0, aborted: false };
                     }
                     cageUsed[k] |= bit;
                     cageCurSum[k] += v;
@@ -358,43 +434,50 @@
             }
         }
 
-        // Validate initial virtual cages too
+        // Validate initial virtual cages & initialize candidate masks against givens
         for (let k = 0; k < cageCount; k++) {
             if (cageRem[k] === 0 && cageCurSum[k] !== allCages[k].sum) {
-                return { solved: false, grid: grid, nodes: 0, aborted: false };
+                return { solved: false, grid: Array.from(inputGrid), nodes: 0, aborted: false };
             }
         }
-
-        // Build peer lists for standard Sudoku units to accelerate propagation
-        const peers = Array.from({ length: 81 }, function (_, i) {
-            const set = new Set();
-            const r = rowOf(i), c = colOf(i), br = Math.floor(r / 3) * 3, bc = Math.floor(c / 3) * 3;
-            for (let t = 0; t < 9; t++) {
-                set.add(r * 9 + t);
-                set.add(t * 9 + c);
-                set.add((br + Math.floor(t / 3)) * 9 + (bc + (t % 3)));
+        for (let i = 0; i < 81; i++) {
+            if (grid[i]) continue;
+            let used = rows[ROW_OF[i]] | cols[COL_OF[i]] | boxes[BOX_OF[i]];
+            const cList = cellCages[i];
+            for (let j = 0; j < cList.length; j++) used |= cageUsed[cList[j]];
+            cand[i] = FULL_MASK & ~used;
+            if (cand[i] === 0) {
+                return { solved: false, grid: Array.from(inputGrid), nodes: 0, aborted: false };
             }
-            set.delete(i);
-            return Array.from(set);
-        });
+        }
 
         let nodes = 0;
         let aborted = false;
 
+        function markCellCagesDirty(idx) {
+            const cList = cellCages[idx];
+            for (let j = 0; j < cList.length; j++) {
+                cageDirty[cList[j]] = 1;
+            }
+        }
+
         function placeValue(idx, v) {
             const bit = 1 << v;
+            const invBit = ~bit;
             grid[idx] = v;
             cand[idx] = bit;
-            rows[rowOf(idx)] |= bit;
-            cols[colOf(idx)] |= bit;
-            boxes[boxOf(idx)] |= bit;
+            rows[ROW_OF[idx]] |= bit;
+            cols[COL_OF[idx]] |= bit;
+            boxes[BOX_OF[idx]] |= bit;
 
-            const pList = peers[idx];
+            const pList = PEERS[idx];
             for (let p = 0; p < pList.length; p++) {
                 const q = pList[p];
-                if (!grid[q]) {
-                    cand[q] &= ~bit;
-                    if (cand[q] === 0) return false;
+                if (!grid[q] && (cand[q] & bit)) {
+                    const next = cand[q] & invBit;
+                    if (next === 0) return false;
+                    cand[q] = next;
+                    markCellCagesDirty(q);
                 }
             }
 
@@ -405,6 +488,7 @@
                 cageUsed[k] |= bit;
                 cageCurSum[k] += v;
                 cageRem[k]--;
+                cageDirty[k] = 1;
                 const rem = cageRem[k];
                 const target = allCages[k].sum;
                 if (rem === 0) {
@@ -418,9 +502,11 @@
                     const cells = allCages[k].cells;
                     for (let t = 0; t < cells.length; t++) {
                         const q = cells[t];
-                        if (!grid[q]) {
-                            cand[q] &= ~bit;
-                            if (cand[q] === 0) return false;
+                        if (!grid[q] && (cand[q] & bit)) {
+                            const next = cand[q] & invBit;
+                            if (next === 0) return false;
+                            cand[q] = next;
+                            markCellCagesDirty(q);
                         }
                     }
                 }
@@ -433,16 +519,11 @@
             while (changed) {
                 changed = false;
 
-                // 1. Place naked singles and update basic unit constraints
+                // 1. Place naked singles
                 for (let i = 0; i < 81; i++) {
                     if (grid[i]) continue;
-                    const unitFree = ~(rows[rowOf(i)] | cols[colOf(i)] | boxes[boxOf(i)]) & FULL_MASK;
-                    const cMask = cand[i] & unitFree;
+                    const cMask = cand[i];
                     if (cMask === 0) return false;
-                    if (cMask !== cand[i]) {
-                        cand[i] = cMask;
-                        changed = true;
-                    }
                     if ((cMask & (cMask - 1)) === 0) {
                         const v = Math.clz32(cMask) ^ 31;
                         if (!placeValue(i, v)) return false;
@@ -450,8 +531,41 @@
                     }
                 }
 
-                // 2. Cage combination filtering
+                // 2. Standard Sudoku hidden singles across rows, columns, and boxes
+                for (let u = 0; u < 27; u++) {
+                    const unit = UNITS[u];
+                    const placed = u < 9 ? rows[u] : (u < 18 ? cols[u - 9] : boxes[u - 18]);
+                    if (placed === FULL_MASK) continue;
+                    let once = 0;
+                    let twice = 0;
+                    for (let t = 0; t < 9; t++) {
+                        const idx = unit[t];
+                        if (grid[idx]) continue;
+                        const cm = cand[idx];
+                        twice |= once & cm;
+                        once |= cm;
+                    }
+                    if ((placed | once) !== FULL_MASK) return false;
+                    let singles = once & ~twice & ~placed;
+                    while (singles) {
+                        const bit = singles & -singles;
+                        singles ^= bit;
+                        const v = Math.clz32(bit) ^ 31;
+                        for (let t = 0; t < 9; t++) {
+                            const idx = unit[t];
+                            if (!grid[idx] && (cand[idx] & bit)) {
+                                if (!placeValue(idx, v)) return false;
+                                changed = true;
+                                break;
+                            }
+                        }
+                    }
+                }
+
+                // 3. Dirty cage combination filtering & cage hidden singles
                 for (let k = 0; k < cageCount; k++) {
+                    if (!cageDirty[k]) continue;
+                    cageDirty[k] = 0;
                     const rem = cageRem[k];
                     if (rem === 0) continue;
                     const needed = allCages[k].sum - cageCurSum[k];
@@ -487,15 +601,17 @@
                         if (next === 0) return false;
                         if (next !== cand[idx]) {
                             cand[idx] = next;
+                            markCellCagesDirty(idx);
                             changed = true;
                         }
                     }
 
                     // Hidden single inside cage for digits guaranteed to appear in this cage
                     if (requiredMask) {
-                        for (let d = 1; d <= 9; d++) {
-                            const bit = 1 << d;
-                            if (!(requiredMask & bit)) continue;
+                        let req = requiredMask;
+                        while (req) {
+                            const bit = req & -req;
+                            req ^= bit;
                             let foundCell = -1;
                             let countCells = 0;
                             for (let t = 0; t < cells.length; t++) {
@@ -509,6 +625,7 @@
                             if (countCells === 0) return false;
                             if (countCells === 1 && cand[foundCell] !== bit) {
                                 cand[foundCell] = bit;
+                                markCellCagesDirty(foundCell);
                                 changed = true;
                             }
                         }
@@ -518,7 +635,27 @@
             return true;
         }
 
-        function search() {
+        // Reusable per-depth TypedArray snapshot pool (0 heap allocations per search node after warm-up)
+        const snapPool = new Array(82);
+        function getSnap(depth) {
+            let s = snapPool[depth];
+            if (!s) {
+                s = {
+                    grid: new Uint8Array(81),
+                    cand: new Uint16Array(81),
+                    rows: new Uint16Array(9),
+                    cols: new Uint16Array(9),
+                    boxes: new Uint16Array(9),
+                    cageUsed: new Uint16Array(cageCount),
+                    cageSum: new Uint8Array(cageCount),
+                    cageRem: new Uint8Array(cageCount)
+                };
+                snapPool[depth] = s;
+            }
+            return s;
+        }
+
+        function search(depth) {
             if (nodes >= maxNodes) {
                 aborted = true;
                 return false;
@@ -548,37 +685,47 @@
             if (best === -1) return true;
 
             const mask = cand[best];
-            // Snapshot mutable state before branching
-            const snapGrid = grid.slice();
-            const snapRows = rows.slice();
-            const snapCols = cols.slice();
-            const snapBoxes = boxes.slice();
-            const snapCageUsed = cageUsed.slice();
-            const snapCageSum = cageCurSum.slice();
-            const snapCageRem = cageRem.slice();
-            const snapCand = cand.slice();
+            const snap = getSnap(depth);
+            snap.grid.set(grid);
+            snap.cand.set(cand);
+            snap.rows.set(rows);
+            snap.cols.set(cols);
+            snap.boxes.set(boxes);
+            snap.cageUsed.set(cageUsed);
+            snap.cageSum.set(cageCurSum);
+            snap.cageRem.set(cageRem);
 
-            for (let v = 1; v <= 9; v++) {
-                if (!(mask & (1 << v))) continue;
-                if (placeValue(best, v) && search()) return true;
-                if (aborted) return false;
-                // Restore snapshot
-                for (let i = 0; i < 81; i++) {
-                    grid[i] = snapGrid[i];
-                    cand[i] = snapCand[i];
+            let remMask = mask;
+            let firstBranch = true;
+            while (remMask) {
+                const bit = remMask & -remMask;
+                remMask ^= bit;
+                const v = Math.clz32(bit) ^ 31;
+                if (!firstBranch) {
+                    grid.set(snap.grid);
+                    cand.set(snap.cand);
+                    rows.set(snap.rows);
+                    cols.set(snap.cols);
+                    boxes.set(snap.boxes);
+                    cageUsed.set(snap.cageUsed);
+                    cageCurSum.set(snap.cageSum);
+                    cageRem.set(snap.cageRem);
+                    cageDirty.fill(1);
                 }
-                rows.set(snapRows);
-                cols.set(snapCols);
-                boxes.set(snapBoxes);
-                cageUsed.set(snapCageUsed);
-                cageCurSum.set(snapCageSum);
-                cageRem.set(snapCageRem);
+                firstBranch = false;
+                if (placeValue(best, v) && search(depth + 1)) return true;
+                if (aborted) return false;
             }
             return false;
         }
 
-        const ok = search();
-        return { solved: ok, grid: grid, nodes: nodes, aborted: aborted };
+        const ok = search(0);
+        return {
+            solved: ok,
+            grid: ok ? Array.from(grid) : Array.from(inputGrid),
+            nodes: nodes,
+            aborted: aborted
+        };
     }
 
     /* =========================================================================
@@ -587,13 +734,17 @@
 
     const TW = 16, TH = 24;
     const MAX_SIDE = 1800;
-    let ocrTemplates = null;
+    let localOcrTemplates = null;
 
     function normalizeMask(mask, w, h) {
+        if (root.__sudokuOcrShared && root.__sudokuOcrShared.normalizeMask) {
+            return root.__sudokuOcrShared.normalizeMask(mask, w, h);
+        }
         let x0 = w, y0 = h, x1 = -1, y1 = -1;
         for (let y = 0; y < h; y++) {
+            const rowOff = y * w;
             for (let x = 0; x < w; x++) {
-                if (!mask[y * w + x]) continue;
+                if (!mask[rowOff + x]) continue;
                 if (x < x0) x0 = x;
                 if (x > x1) x1 = x;
                 if (y < y0) y0 = y;
@@ -607,17 +758,22 @@
         const ox = (TW - bw * s) / 2, oy = (TH - bh * s) / 2;
         const out = new Float32Array(TW * TH);
         for (let ty = 0; ty < TH; ty++) {
+            const sy0 = y0 + (ty - oy) / s, sy1 = y0 + (ty + 1 - oy) / s;
+            const yStart = Math.max(y0, Math.floor(sy0));
+            const yEnd = Math.min(y1 + 1, Math.ceil(sy1));
             for (let tx = 0; tx < TW; tx++) {
                 const sx0 = x0 + (tx - ox) / s, sx1 = x0 + (tx + 1 - ox) / s;
-                const sy0 = y0 + (ty - oy) / s, sy1 = y0 + (ty + 1 - oy) / s;
+                const xStart = Math.max(x0, Math.floor(sx0));
+                const xEnd = Math.min(x1 + 1, Math.ceil(sx1));
                 let sum = 0;
-                for (let y = Math.floor(sy0); y < Math.ceil(sy1); y++) {
-                    if (y < y0 || y > y1) continue;
+                for (let y = yStart; y < yEnd; y++) {
                     const wy = Math.min(y + 1, sy1) - Math.max(y, sy0);
-                    for (let x = Math.floor(sx0); x < Math.ceil(sx1); x++) {
-                        if (x < x0 || x > x1) continue;
-                        const wx = Math.min(x + 1, sx1) - Math.max(x, sx0);
-                        if (mask[y * w + x]) sum += wx * wy;
+                    const rowOff = y * w;
+                    for (let x = xStart; x < xEnd; x++) {
+                        if (mask[rowOff + x]) {
+                            const wx = Math.min(x + 1, sx1) - Math.max(x, sx0);
+                            sum += wx * wy;
+                        }
                     }
                 }
                 out[ty * TW + tx] = sum / ((sx1 - sx0) * (sy1 - sy0));
@@ -626,45 +782,85 @@
         return out;
     }
 
-    function buildOcrTemplates() {
+    function isDupOcrFeat(list, digit, feat) {
+        const len = feat.length;
+        for (let i = 0; i < list.length; i++) {
+            if (list[i].digit !== digit) continue;
+            const other = list[i].feat;
+            let dist = 0;
+            for (let k = 0; k < len; k++) {
+                const diff = feat[k] - other[k];
+                dist += diff * diff;
+                if (dist >= 1e-4) break;
+            }
+            if (dist < 1e-4) return true;
+        }
+        return false;
+    }
+
+    function getLocalOcrTemplates() {
+        if (localOcrTemplates) return localOcrTemplates;
         const fonts = ['Arial', 'Helvetica', 'Segoe UI', 'Roboto', 'Verdana', 'Tahoma', 'Lato', 'DejaVu Sans', 'sans-serif', 'system-ui', 'Georgia', 'Times New Roman', 'serif'];
         const weights = ['300', '400', '600', '700'];
         const canvas = document.createElement('canvas');
         canvas.width = canvas.height = 160;
         const ctx = canvas.getContext('2d', { willReadFrequently: true });
-        const list = [];
-        fonts.forEach(function (font) {
-            weights.forEach(function (weight) {
+        const mask = new Uint8Array(160 * 160);
+        const all = [];
+        const nonZero = [];
+        for (let fi = 0; fi < fonts.length; fi++) {
+            const font = fonts[fi];
+            const isGeneric = font === 'sans-serif' || font === 'serif' || font === 'system-ui';
+            for (let wi = 0; wi < weights.length; wi++) {
+                const weight = weights[wi];
+                const fontSpec = isGeneric
+                    ? (weight + ' 100px ' + font)
+                    : (weight + ' 100px "' + font + '", sans-serif');
                 for (let d = 0; d <= 9; d++) {
                     ctx.fillStyle = '#fff';
                     ctx.fillRect(0, 0, 160, 160);
                     ctx.fillStyle = '#000';
-                    ctx.font = weight + ' 100px "' + font + '", sans-serif';
-                    if (font === 'sans-serif' || font === 'serif' || font === 'system-ui') {
-                        ctx.font = weight + ' 100px ' + font;
-                    }
+                    ctx.font = fontSpec;
                     ctx.textBaseline = 'alphabetic';
                     ctx.fillText(String(d), 30, 125);
                     const px = ctx.getImageData(0, 0, 160, 160).data;
-                    const mask = new Uint8Array(160 * 160);
                     for (let i = 0; i < mask.length; i++) mask[i] = px[i * 4] < 128 ? 1 : 0;
                     const feat = normalizeMask(mask, 160, 160);
-                    if (feat) list.push({ digit: d, feat: feat });
+                    if (feat && !isDupOcrFeat(all, d, feat)) {
+                        const entry = { digit: d, feat: feat };
+                        all.push(entry);
+                        if (d !== 0) nonZero.push(entry);
+                    }
                 }
-            });
-        });
-        return list;
+            }
+        }
+        localOcrTemplates = { all: all, nonZero: nonZero };
+        return localOcrTemplates;
+    }
+
+    function ensureOcrTemplates() {
+        if (root.__sudokuOcrShared && root.__sudokuOcrShared.getOcrTemplates) {
+            return root.__sudokuOcrShared.getOcrTemplates();
+        }
+        return getLocalOcrTemplates();
     }
 
     function classifyDigit(feat, allowZero) {
+        if (root.__sudokuOcrShared && root.__sudokuOcrShared.classifyWithScore) {
+            return root.__sudokuOcrShared.classifyWithScore(feat, allowZero).digit;
+        }
+        const cache = getLocalOcrTemplates();
+        const list = allowZero ? cache.all : cache.nonZero;
         let best = -1, bestDist = Infinity;
-        for (let t = 0; t < ocrTemplates.length; t++) {
-            const tmpl = ocrTemplates[t];
-            if (!allowZero && tmpl.digit === 0) continue;
+        const len = feat.length;
+        for (let t = 0; t < list.length; t++) {
+            const tmpl = list[t];
+            const tf = tmpl.feat;
             let dist = 0;
-            for (let i = 0; i < feat.length; i++) {
-                const diff = feat[i] - tmpl.feat[i];
+            for (let i = 0; i < len; i++) {
+                const diff = feat[i] - tf[i];
                 dist += diff * diff;
+                if (dist >= bestDist) break;
             }
             if (dist < bestDist) {
                 bestDist = dist;
@@ -750,20 +946,28 @@
         return { x0: 0, y0: 0, cw: w / 9, ch: h / 9 };
     }
 
-    function estimateCellBg(gray, w, grid, r, c) {
-        const xa = Math.round(grid.x0 + (c + 0.25) * grid.cw);
-        const xb = Math.round(grid.x0 + (c + 0.75) * grid.cw);
-        const ya = Math.round(grid.y0 + (r + 0.25) * grid.ch);
-        const yb = Math.round(grid.y0 + (r + 0.75) * grid.ch);
-        const vals = [];
+    function estimateCellBg(gray, w, h, grid, r, c) {
+        const xa = Math.max(0, Math.min(w, Math.round(grid.x0 + (c + 0.25) * grid.cw)));
+        const xb = Math.max(0, Math.min(w, Math.round(grid.x0 + (c + 0.75) * grid.cw)));
+        const ya = Math.max(0, Math.min(h, Math.round(grid.y0 + (r + 0.25) * grid.ch)));
+        const yb = Math.max(0, Math.min(h, Math.round(grid.y0 + (r + 0.75) * grid.ch)));
+        const hist = new Uint32Array(256);
+        let count = 0;
         for (let y = ya; y < yb; y += 2) {
+            const rowOff = y * w;
             for (let x = xa; x < xb; x += 2) {
-                vals.push(gray[y * w + x]);
+                hist[gray[rowOff + x]]++;
+                count++;
             }
         }
-        if (vals.length === 0) return 255;
-        vals.sort(function (a, b) { return a - b; });
-        return vals[Math.floor(vals.length * 0.75)];
+        if (count === 0) return 255;
+        const target = Math.floor(count * 0.75);
+        let acc = 0;
+        for (let v = 0; v < 256; v++) {
+            acc += hist[v];
+            if (acc > target) return v;
+        }
+        return 255;
     }
 
     /**
@@ -830,15 +1034,15 @@
      * Extract connected components inside a cell crop and separate top-left cage sum digits
      * from the centered primary digit (if present).
      */
-    function recognizeKillerCell(gray, w, grid, bgVal, r, c) {
+    function recognizeKillerCell(gray, w, h, grid, bgVal, r, c) {
         const sx = grid.x0 + c * grid.cw;
         const sy = grid.y0 + r * grid.ch;
         const marginX = Math.max(3, Math.round(grid.cw * 0.05));
         const marginY = Math.max(3, Math.round(grid.ch * 0.05));
-        const xa = Math.round(sx) + marginX;
-        const xb = Math.round(sx + grid.cw) - marginX;
-        const ya = Math.round(sy) + marginY;
-        const yb = Math.round(sy + grid.ch) - marginY;
+        const xa = Math.max(0, Math.min(w, Math.round(sx) + marginX));
+        const xb = Math.max(0, Math.min(w, Math.round(sx + grid.cw) - marginX));
+        const ya = Math.max(0, Math.min(h, Math.round(sy) + marginY));
+        const yb = Math.max(0, Math.min(h, Math.round(sy + grid.ch) - marginY));
         const cw = xb - xa;
         const ch = yb - ya;
         if (cw < 10 || ch < 10) return { digit: 0, sum: 0 };
@@ -913,11 +1117,15 @@
         }
 
         let sum = 0;
-        if (sumComps.length > 0 && sumComps.length <= 2) {
-            sumComps.sort(function (a, b) { return a.x0 - b.x0; });
+        if (sumComps.length > 0) {
+            let chosen = sumComps;
+            if (chosen.length > 2) {
+                chosen = sumComps.slice().sort(function (a, b) { return b.pixels.length - a.pixels.length; }).slice(0, 2);
+            }
+            chosen.sort(function (a, b) { return a.x0 - b.x0; });
             let digitsStr = '';
-            for (let k = 0; k < sumComps.length; k++) {
-                const sc = sumComps[k];
+            for (let k = 0; k < chosen.length; k++) {
+                const sc = chosen[k];
                 const sw = sc.x1 - sc.x0 + 1;
                 const sh = sc.y1 - sc.y0 + 1;
                 const subMask = new Uint8Array(sw * sh);
@@ -941,19 +1149,24 @@
     }
 
     function recognizeKillerBoardFromImageData(imageData) {
-        if (!ocrTemplates) ocrTemplates = buildOcrTemplates();
+        ensureOcrTemplates();
         const w = imageData.width, h = imageData.height;
-        const d = imageData.data;
-        const gray = new Uint8Array(w * h);
-        for (let i = 0; i < gray.length; i++) {
-            gray[i] = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000;
-        }
+        const gray = (root.__sudokuOcrShared && root.__sudokuOcrShared.toGray)
+            ? root.__sudokuOcrShared.toGray(imageData)
+            : (function () {
+                const d = imageData.data;
+                const g = new Uint8Array(w * h);
+                for (let i = 0; i < g.length; i++) {
+                    g[i] = (d[i * 4] * 299 + d[i * 4 + 1] * 587 + d[i * 4 + 2] * 114) / 1000;
+                }
+                return g;
+            })();
 
         const grid = detectKillerGrid(gray, w, h);
         const cellBg = new Float32Array(81);
         for (let r = 0; r < 9; r++) {
             for (let c = 0; c < 9; c++) {
-                cellBg[r * 9 + c] = estimateCellBg(gray, w, grid, r, c);
+                cellBg[r * 9 + c] = estimateCellBg(gray, w, h, grid, r, c);
             }
         }
 
@@ -992,7 +1205,7 @@
         for (let r = 0; r < 9; r++) {
             for (let c = 0; c < 9; c++) {
                 const idx = r * 9 + c;
-                const res = recognizeKillerCell(gray, w, grid, cellBg[idx], r, c);
+                const res = recognizeKillerCell(gray, w, h, grid, cellBg[idx], r, c);
                 cellDigits[idx] = res.digit;
                 cellSums[idx] = res.sum;
             }
@@ -1023,6 +1236,9 @@
     }
 
     function loadImageData(file) {
+        if (root.__sudokuOcrShared && root.__sudokuOcrShared.loadImageData) {
+            return root.__sudokuOcrShared.loadImageData(file, MAX_SIDE);
+        }
         return new Promise(function (resolve, reject) {
             const url = URL.createObjectURL(file);
             const img = new Image();
@@ -1128,6 +1344,9 @@
         let selectedCells = new Set();
         let activeCellIdx = 0;
         let isDraggingSelection = false;
+        let activePointerId = null;
+        let isLoading = false;
+        let sumInputDirty = false;
 
         boardEl.insertAdjacentHTML('afterbegin', Array.from({ length: 81 }, function (_, i) {
             return '<div class="k-cell" data-index="' + i + '">' +
@@ -1155,9 +1374,21 @@
             });
         }
 
-        function renderCages() {
-            rebuildCellToCage();
+        function renderSelectionState(syncSumInput) {
             const activeCid = cellToCage[activeCellIdx];
+            const isCageMode = editMode === 'cage';
+            for (let i = 0; i < 81; i++) {
+                const selected = selectedCells.has(i);
+                cellNodes[i].classList.toggle('is-selected', selected);
+                cellNodes[i].classList.toggle('is-cage-active', isCageMode && cellToCage[i] === activeCid && !selected);
+            }
+            if (syncSumInput && !sumInputDirty && activeCid >= 0 && cages[activeCid]) {
+                sumInput.value = cages[activeCid].sum > 0 ? String(cages[activeCid].sum) : '';
+            }
+        }
+
+        function renderCageStructure(syncSumInput) {
+            rebuildCellToCage();
 
             let totalSum = 0;
             let missingSum = 0;
@@ -1188,14 +1419,9 @@
 
                 const isHead = cage && cage.cells[0] === i;
                 sumNodes[i].textContent = isHead && cage.sum > 0 ? String(cage.sum) : '';
-
-                cellNodes[i].classList.toggle('is-selected', selectedCells.has(i));
-                cellNodes[i].classList.toggle('is-cage-active', editMode === 'cage' && cid === activeCid && !selectedCells.has(i));
             }
 
-            if (activeCid >= 0 && cages[activeCid]) {
-                sumInput.value = cages[activeCid].sum > 0 ? String(cages[activeCid].sum) : '';
-            }
+            renderSelectionState(syncSumInput !== false);
         }
 
         function clearMarks() {
@@ -1204,7 +1430,19 @@
         }
 
         function readGrid() {
-            return inputs.map(function (inp) { return inp.value ? parseInt(inp.value, 10) : 0; });
+            return inputs.map(function (inp) {
+                if (inp.classList.contains('solved')) return 0;
+                return inp.value ? parseInt(inp.value, 10) : 0;
+            });
+        }
+
+        function clearSolvedInputs() {
+            inputs.forEach(function (inp) {
+                if (inp.classList.contains('solved')) {
+                    inp.value = '';
+                    inp.classList.remove('solved');
+                }
+            });
         }
 
         function setMode(mode) {
@@ -1216,31 +1454,47 @@
             modeCageBtn.classList.toggle('is-active', isCage);
             boardEl.classList.toggle('is-cage-mode', isCage);
             inputs.forEach(function (inp) { inp.readOnly = isCage; });
-            if (!isCage) selectedCells.clear();
-            renderCages();
+            if (!isCage) {
+                selectedCells.clear();
+                isDraggingSelection = false;
+                activePointerId = null;
+            }
+            renderSelectionState(true);
         }
 
         function applySumToActiveCage() {
-            const val = parseInt(sumInput.value, 10);
+            const raw = sumInput.value.trim();
             const cid = cellToCage[activeCellIdx];
             if (cid < 0 || !cages[cid]) return;
-            if (!sumInput.value.trim()) {
+            if (!raw) {
                 cages[cid].sum = 0;
-                renderCages();
+                sumInputDirty = false;
+                renderCageStructure(true);
                 return;
             }
+            const val = parseInt(raw, 10);
             if (!Number.isInteger(val) || val < 1 || val > 45) {
                 showMessage('Tổng lồng phải từ 1 đến 45.');
                 return;
             }
+            const cellCount = cages[cid].cells.length;
+            if (cellCount <= 9 && COMBOS[cellCount][val].length === 0) {
+                showMessage('Tổng ' + val + ' không thể tạo từ ' + cellCount + ' số khác nhau.');
+                return;
+            }
             cages[cid].sum = val;
+            sumInputDirty = false;
             clearMarks();
-            renderCages();
+            renderCageStructure(true);
         }
 
         function mergeSelectedCells() {
             if (selectedCells.size === 0) {
                 showMessage('Hãy bấm/kéo chọn các ô muốn gộp thành lồng.');
+                return;
+            }
+            if (selectedCells.size > 9) {
+                showMessage('Một lồng tối đa 9 ô.');
                 return;
             }
             const targetList = Array.from(selectedCells).sort(function (a, b) { return a - b; });
@@ -1256,19 +1510,27 @@
                 if (remain.length === cage.cells.length) {
                     newCages.push(cage);
                 } else if (remain.length > 0) {
-                    splitDisconnected(remain, cage.sum).forEach(function (part) { newCages.push(part); });
+                    // Cage cell count changed, so its previous sum is no longer valid
+                    splitDisconnected(remain, 0).forEach(function (part) { newCages.push(part); });
                 }
             });
 
-            const enteredSum = parseInt(sumInput.value, 10);
-            const sum = Number.isInteger(enteredSum) && enteredSum >= 1 && enteredSum <= 45 ? enteredSum : 0;
+            let sum = 0;
+            if (sumInputDirty) {
+                const enteredSum = parseInt(sumInput.value, 10);
+                if (Number.isInteger(enteredSum) && enteredSum >= 1 && enteredSum <= 45 &&
+                    COMBOS[targetList.length][enteredSum].length > 0) {
+                    sum = enteredSum;
+                }
+            }
+            sumInputDirty = false;
             newCages.push({ sum: sum, cells: targetList });
             newCages.sort(function (a, b) { return a.cells[0] - b.cells[0]; });
             cages = newCages;
             activeCellIdx = targetList[0];
             selectedCells.clear();
             clearMarks();
-            renderCages();
+            renderCageStructure(true);
             sumInput.focus();
             sumInput.select();
         }
@@ -1281,7 +1543,8 @@
                 if (remain.length === cage.cells.length) {
                     newCages.push(cage);
                 } else if (remain.length > 0) {
-                    splitDisconnected(remain, cage.sum).forEach(function (part) { newCages.push(part); });
+                    // Remaining piece lost cells, reset its sum to 0
+                    splitDisconnected(remain, 0).forEach(function (part) { newCages.push(part); });
                 }
             });
             targets.forEach(function (idx) {
@@ -1290,12 +1553,14 @@
             newCages.sort(function (a, b) { return a.cells[0] - b.cells[0]; });
             cages = newCages;
             selectedCells.clear();
+            sumInputDirty = false;
             clearMarks();
-            renderCages();
+            renderCageStructure(true);
         }
 
         function onSolve() {
             clearMarks();
+            clearSolvedInputs();
             const original = readGrid();
             const conflicts = findKillerConflicts(original, cages);
             if (!conflicts.ok) {
@@ -1327,10 +1592,12 @@
         }
 
         async function loadKillerImage(file) {
+            if (isLoading) return;
             if (!file || file.type.indexOf('image/') !== 0) {
                 showMessage('File không phải là hình ảnh.');
                 return;
             }
+            isLoading = true;
             loadBtn.disabled = true;
             solveBtn.disabled = true;
             showMessage('Đang nhận diện lưới, lồng và số...', true);
@@ -1341,6 +1608,7 @@
                 cages = result.cages;
                 selectedCells.clear();
                 activeCellIdx = 0;
+                sumInputDirty = false;
 
                 let digitCount = 0;
                 inputs.forEach(function (inp, i) {
@@ -1351,7 +1619,7 @@
                     if (v) digitCount++;
                 });
 
-                renderCages();
+                renderCageStructure(true);
 
                 let totalSum = 0;
                 let missingSum = 0;
@@ -1368,74 +1636,92 @@
             } catch (err) {
                 showMessage(err.message || 'Không đọc được hình.');
             } finally {
+                isLoading = false;
                 loadBtn.disabled = false;
                 solveBtn.disabled = false;
             }
         }
 
-        // Cell interactions (digit mode + cage selection mode)
-        cellNodes.forEach(function (node, i) {
-            node.addEventListener('pointerdown', function (e) {
-                activeCellIdx = i;
-                if (editMode !== 'cage') {
-                    renderCages();
-                    return;
-                }
-                e.preventDefault();
-                isDraggingSelection = true;
-                if (e.ctrlKey || e.metaKey || e.shiftKey) {
-                    if (selectedCells.has(i)) selectedCells.delete(i);
-                    else selectedCells.add(i);
-                } else if (selectedCells.has(i) && selectedCells.size === 1) {
-                    selectedCells.clear();
-                } else {
-                    // Toggle tap-friendly selection on mobile/desktop without modifier
-                    if (selectedCells.has(i)) selectedCells.delete(i);
-                    else selectedCells.add(i);
-                }
-                renderCages();
-            });
-
-            node.addEventListener('pointerenter', function () {
-                if (editMode === 'cage' && isDraggingSelection) {
-                    selectedCells.add(i);
-                    activeCellIdx = i;
-                    renderCages();
-                }
-            });
-        });
-
-        document.addEventListener('pointerup', function () {
+        function endSelectionDrag() {
             isDraggingSelection = false;
+            activePointerId = null;
+        }
+
+        // Delegated board interactions (5 listeners total instead of 405)
+        boardEl.addEventListener('pointerdown', function (e) {
+            if (e.button !== 0 && e.pointerType === 'mouse') return;
+            const node = e.target.closest('.k-cell');
+            if (!node) return;
+            const i = parseInt(node.dataset.index, 10);
+            if (!Number.isInteger(i)) return;
+            activeCellIdx = i;
+            if (editMode !== 'cage') return; // focusin handles selection sync in digit mode
+            e.preventDefault();
+            isDraggingSelection = true;
+            activePointerId = e.pointerId;
+            if (selectedCells.has(i)) selectedCells.delete(i);
+            else selectedCells.add(i);
+            renderSelectionState(true);
         });
 
-        inputs.forEach(function (inp, i) {
-            inp.addEventListener('focus', function () {
+        boardEl.addEventListener('pointermove', function (e) {
+            if (editMode !== 'cage' || !isDraggingSelection) return;
+            if (activePointerId !== null && e.pointerId !== activePointerId) return;
+            const hit = document.elementFromPoint(e.clientX, e.clientY);
+            const node = hit && hit.closest ? hit.closest('.k-cell') : null;
+            if (!node || !boardEl.contains(node)) return;
+            const i = parseInt(node.dataset.index, 10);
+            if (!Number.isInteger(i)) return;
+            if (!selectedCells.has(i) || activeCellIdx !== i) {
+                selectedCells.add(i);
                 activeCellIdx = i;
-                if (editMode === 'digit') inp.select();
-                renderCages();
-            });
+                renderSelectionState(false);
+            }
+        });
 
-            inp.addEventListener('input', function () {
-                if (editMode !== 'digit') return;
-                inp.value = inp.value.replace(/[^1-9]/g, '').slice(0, 1);
-                inp.classList.remove('solved');
-                clearMarks();
-            });
+        document.addEventListener('pointerup', function (e) {
+            if (activePointerId === null || e.pointerId === activePointerId) endSelectionDrag();
+        });
+        document.addEventListener('pointercancel', function (e) {
+            if (activePointerId === null || e.pointerId === activePointerId) endSelectionDrag();
+        });
+        window.addEventListener('blur', endSelectionDrag);
 
-            inp.addEventListener('keydown', function (e) {
-                if (editMode !== 'digit') return;
-                const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -9, ArrowDown: 9 }[e.key];
-                if (move !== undefined) {
-                    const target = inputs[i + move];
-                    const wrapsRow = Math.abs(move) === 1 && Math.floor((i + move) / 9) !== Math.floor(i / 9);
-                    if (target && !wrapsRow) target.focus();
-                    e.preventDefault();
-                } else if (e.key === 'Enter') {
-                    e.preventDefault();
-                    onSolve();
-                }
-            });
+        boardEl.addEventListener('focusin', function (e) {
+            const inp = e.target.closest('.k-input');
+            if (!inp) return;
+            const i = parseInt(inp.dataset.index, 10);
+            if (!Number.isInteger(i)) return;
+            activeCellIdx = i;
+            if (editMode === 'digit') inp.select();
+            renderSelectionState(true);
+        });
+
+        boardEl.addEventListener('input', function (e) {
+            if (editMode !== 'digit') return;
+            const inp = e.target.closest('.k-input');
+            if (!inp) return;
+            inp.value = inp.value.replace(/[^1-9]/g, '').slice(0, 1);
+            inp.classList.remove('solved');
+            clearMarks();
+        });
+
+        boardEl.addEventListener('keydown', function (e) {
+            if (editMode !== 'digit') return;
+            const inp = e.target.closest('.k-input');
+            if (!inp) return;
+            const i = parseInt(inp.dataset.index, 10);
+            if (!Number.isInteger(i)) return;
+            const move = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -9, ArrowDown: 9 }[e.key];
+            if (move !== undefined) {
+                const target = inputs[i + move];
+                const wrapsRow = Math.abs(move) === 1 && Math.floor((i + move) / 9) !== Math.floor(i / 9);
+                if (target && !wrapsRow) target.focus();
+                e.preventDefault();
+            } else if (e.key === 'Enter') {
+                e.preventDefault();
+                onSolve();
+            }
         });
 
         modeDigitBtn.addEventListener('click', function () { setMode('digit'); });
@@ -1485,13 +1771,16 @@
             sumInput.addEventListener('input', function () {
                 const cleaned = sumInput.value.replace(/[^0-9]/g, '');
                 if (sumInput.value !== cleaned) sumInput.value = cleaned;
+                sumInputDirty = true;
             });
         })();
 
         solveBtn.addEventListener('click', onSolve);
         loadBtn.addEventListener('click', function () { fileInput.click(); });
         fileInput.addEventListener('change', function () {
-            loadKillerImage(fileInput.files[0]);
+            if (fileInput.files && fileInput.files.length) {
+                loadKillerImage(fileInput.files[0]);
+            }
             fileInput.value = '';
         });
 
@@ -1499,7 +1788,7 @@
             if (e.detail) loadKillerImage(e.detail);
         });
 
+        renderCageStructure(true);
         setMode('digit');
-        renderCages();
     });
 })(typeof window !== 'undefined' ? window : globalThis);

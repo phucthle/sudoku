@@ -1,193 +1,258 @@
 (function (root) {
     'use strict';
 
-    const PIECE_META = {
-        wK: { symbol: '♔', name: 'Vua trắng', letter: 'K', color: 'w', type: 'K' },
-        wQ: { symbol: '♕', name: 'Hậu trắng', letter: 'Q', color: 'w', type: 'Q' },
-        wR: { symbol: '♖', name: 'Xe trắng', letter: 'R', color: 'w', type: 'R' },
-        wB: { symbol: '♗', name: 'Tượng trắng', letter: 'B', color: 'w', type: 'B' },
-        wN: { symbol: '♘', name: 'Mã trắng', letter: 'N', color: 'w', type: 'N' },
-        wP: { symbol: '♙', name: 'Tốt trắng', letter: '', color: 'w', type: 'P' },
-        bK: { symbol: '♚', name: 'Vua đen', letter: 'K', color: 'b', type: 'K' },
-        bQ: { symbol: '♛', name: 'Hậu đen', letter: 'Q', color: 'b', type: 'Q' },
-        bR: { symbol: '♜', name: 'Xe đen', letter: 'R', color: 'b', type: 'R' },
-        bB: { symbol: '♝', name: 'Tượng đen', letter: 'B', color: 'b', type: 'B' },
-        bN: { symbol: '♞', name: 'Mã đen', letter: 'N', color: 'b', type: 'N' },
-        bP: { symbol: '♟', name: 'Tốt đen', letter: '', color: 'b', type: 'P' }
-    };
+    /* =========================================================================
+       1. PURE CHESS ENGINE FACTORY (Shared verbatim by Main Thread & Blob Worker)
+       ========================================================================= */
+    function createChessEngineModule() {
+        'use strict';
 
-    const ORTHO_DIRS = [[-1, 0], [1, 0], [0, -1], [0, 1]];
-    const DIAG_DIRS = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
-    const ALL_DIRS = ORTHO_DIRS.concat(DIAG_DIRS);
-    const KNIGHT_DIRS = [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]];
-
-    function oppColor(color) {
-        return color === 'w' ? 'b' : 'w';
-    }
-
-    function coordName(idx, rows, cols) {
-        const r = Math.floor(idx / cols);
-        const c = idx % cols;
-        return String.fromCharCode(97 + c) + String(rows - r);
-    }
-
-    /** Create an immutable-friendly board state object. */
-    function createState(rows, cols, pieces, blocked, bottomColor, fixedBottomColor) {
-        const total = rows * cols;
-        const board = new Array(total).fill(null);
-        const blockedArr = new Uint8Array(total);
-        if (blocked && typeof blocked.length === 'number') {
-            for (let i = 0; i < total; i++) blockedArr[i] = blocked[i] ? 1 : 0;
-        }
-        if (pieces && typeof pieces.length === 'number') {
-            for (let i = 0; i < total; i++) {
-                if (pieces[i] && !blockedArr[i]) board[i] = pieces[i];
-            }
-        }
-        return {
-            rows: rows,
-            cols: cols,
-            board: board,
-            blocked: blockedArr,
-            bottomColor: bottomColor || 'w',
-            fixedBottomColor: fixedBottomColor || null
+        const PIECE_META = {
+            wK: { symbol: '♔', name: 'Vua trắng', letter: 'K', color: 'w', type: 'K' },
+            wQ: { symbol: '♕', name: 'Hậu trắng', letter: 'Q', color: 'w', type: 'Q' },
+            wR: { symbol: '♖', name: 'Xe trắng', letter: 'R', color: 'w', type: 'R' },
+            wB: { symbol: '♗', name: 'Tượng trắng', letter: 'B', color: 'w', type: 'B' },
+            wN: { symbol: '♘', name: 'Mã trắng', letter: 'N', color: 'w', type: 'N' },
+            wP: { symbol: '♙', name: 'Tốt trắng', letter: '', color: 'w', type: 'P' },
+            bK: { symbol: '♚', name: 'Vua đen', letter: 'K', color: 'b', type: 'K' },
+            bQ: { symbol: '♛', name: 'Hậu đen', letter: 'Q', color: 'b', type: 'Q' },
+            bR: { symbol: '♜', name: 'Xe đen', letter: 'R', color: 'b', type: 'R' },
+            bB: { symbol: '♝', name: 'Tượng đen', letter: 'B', color: 'b', type: 'B' },
+            bN: { symbol: '♞', name: 'Mã đen', letter: 'N', color: 'b', type: 'N' },
+            bP: { symbol: '♟', name: 'Tốt đen', letter: '', color: 'b', type: 'P' }
         };
-    }
 
-    function cloneState(state) {
-        return {
-            rows: state.rows,
-            cols: state.cols,
-            board: state.board.slice(),
-            blocked: state.blocked.slice(),
-            bottomColor: state.bottomColor || 'w',
-            fixedBottomColor: state.fixedBottomColor || null
+        const COLOR_PIECES = {
+            w: { P: 'wP', N: 'wN', K: 'wK', R: 'wR', B: 'wB', Q: 'wQ' },
+            b: { P: 'bP', N: 'bN', K: 'bK', R: 'bR', B: 'bB', Q: 'bQ' }
         };
-    }
 
-    function findKing(state, color) {
-        const target = color + 'K';
-        for (let i = 0; i < state.board.length; i++) {
-            if (state.board[i] === target) return i;
-        }
-        return -1;
-    }
+        const PIECE_ID = {
+            wK: 0, wQ: 1, wR: 2, wB: 3, wN: 4, wP: 5,
+            bK: 6, bQ: 7, bR: 8, bB: 9, bN: 10, bP: 11
+        };
 
-    function inBounds(r, c, rows, cols) {
-        return r >= 0 && r < rows && c >= 0 && c < cols;
-    }
+        const ORTHO_DIRS = [[-1, 0], [1, 0], [0, -1], [0, 1]];
+        const DIAG_DIRS = [[-1, -1], [-1, 1], [1, -1], [1, 1]];
+        const ALL_DIRS = ORTHO_DIRS.concat(DIAG_DIRS);
+        const KNIGHT_DIRS = [[-2, -1], [-2, 1], [-1, -2], [-1, 2], [1, -2], [1, 2], [2, -1], [2, 1]];
 
-    /** Check whether square idx is attacked by `byColor`, respecting blocked walls. */
-    function isSquareAttacked(state, idx, byColor, bottomColor) {
-        const rows = state.rows, cols = state.cols;
-        if (state.blocked[idx]) return false;
-        const r = Math.floor(idx / cols);
-        const c = idx % cols;
-        const bot = bottomColor || state.bottomColor || 'w';
+        // Deterministic 64-bit Zobrist tables (up to 10x10 = 100 squares x 12 pieces + turn bit)
+        const USE_BIGINT = typeof BigInt === 'function';
+        const MAX_SQUARES = 100;
+        const ZOBRIST = USE_BIGINT ? new Array(MAX_SQUARES * 12) : null;
+        let ZOBRIST_TURN_B = USE_BIGINT ? BigInt(0) : 0;
 
-        // Pawn attacks: bottomColor moves up (dr = -1), so its pawn at (r + 1, c ± 1) attacks (r, c).
-        const pawnRow = r + (byColor === bot ? 1 : -1);
-        const pawnCode = byColor + 'P';
-        if (pawnRow >= 0 && pawnRow < rows) {
-            if (c - 1 >= 0) {
-                const pIdx = pawnRow * cols + (c - 1);
-                if (!state.blocked[pIdx] && state.board[pIdx] === pawnCode) return true;
+        if (USE_BIGINT) {
+            let seed = BigInt('0x9E3779B97F4A7C15');
+            const MASK64 = (BigInt(1) << BigInt(64)) - BigInt(1);
+            const C1 = BigInt('0xBF58476D1CE4E5B9');
+            const C2 = BigInt('0x94D049BB133111EB');
+            const INC = BigInt('0x9E3779B97F4A7C15');
+            function nextRand64() {
+                seed = (seed + INC) & MASK64;
+                let z = seed;
+                z = ((z ^ (z >> BigInt(30))) * C1) & MASK64;
+                z = ((z ^ (z >> BigInt(27))) * C2) & MASK64;
+                return (z ^ (z >> BigInt(31))) & MASK64;
             }
-            if (c + 1 < cols) {
-                const pIdx = pawnRow * cols + (c + 1);
-                if (!state.blocked[pIdx] && state.board[pIdx] === pawnCode) return true;
+            for (let i = 0; i < MAX_SQUARES * 12; i++) {
+                ZOBRIST[i] = nextRand64();
             }
+            ZOBRIST_TURN_B = nextRand64();
         }
 
-        // Knight attacks: jumps over any intermediate square.
-        const knightCode = byColor + 'N';
-        for (let i = 0; i < KNIGHT_DIRS.length; i++) {
-            const nr = r + KNIGHT_DIRS[i][0], nc = c + KNIGHT_DIRS[i][1];
-            if (!inBounds(nr, nc, rows, cols)) continue;
-            const nIdx = nr * cols + nc;
-            if (!state.blocked[nIdx] && state.board[nIdx] === knightCode) return true;
+        function oppColor(color) {
+            return color === 'w' ? 'b' : 'w';
         }
 
-        // King attacks.
-        const kingCode = byColor + 'K';
-        for (let i = 0; i < ALL_DIRS.length; i++) {
-            const kr = r + ALL_DIRS[i][0], kc = c + ALL_DIRS[i][1];
-            if (!inBounds(kr, kc, rows, cols)) continue;
-            const kIdx = kr * cols + kc;
-            if (!state.blocked[kIdx] && state.board[kIdx] === kingCode) return true;
+        function coordName(idx, rows, cols) {
+            const r = Math.floor(idx / cols);
+            const c = idx % cols;
+            return String.fromCharCode(97 + c) + String(rows - r);
         }
 
-        // Sliding rays: blocked squares stop rays just like obstacles.
-        if (rayAttacked(state, r, c, ORTHO_DIRS, byColor + 'R', byColor + 'Q')) return true;
-        if (rayAttacked(state, r, c, DIAG_DIRS, byColor + 'B', byColor + 'Q')) return true;
-
-        return false;
-    }
-
-    function rayAttacked(state, r, c, dirs, pieceA, pieceB) {
-        const rows = state.rows, cols = state.cols;
-        for (let d = 0; d < dirs.length; d++) {
-            const dr = dirs[d][0], dc = dirs[d][1];
-            let nr = r + dr, nc = c + dc;
-            while (inBounds(nr, nc, rows, cols)) {
-                const nIdx = nr * cols + nc;
-                if (state.blocked[nIdx]) break;
-                const p = state.board[nIdx];
-                if (p) {
-                    if (p === pieceA || p === pieceB) return true;
-                    break;
+        function syncKingAndHash(state) {
+            let wk = -1, bk = -1;
+            let h = USE_BIGINT ? BigInt(0) : 0;
+            const board = state.board;
+            const len = board.length;
+            for (let i = 0; i < len; i++) {
+                const p = board[i];
+                if (!p) continue;
+                if (p === 'wK') wk = i;
+                else if (p === 'bK') bk = i;
+                if (USE_BIGINT && i < MAX_SQUARES) {
+                    const pid = PIECE_ID[p];
+                    if (pid !== undefined) h ^= ZOBRIST[i * 12 + pid];
                 }
-                nr += dr;
-                nc += dc;
             }
+            state.wKingIdx = wk;
+            state.bKingIdx = bk;
+            state.zHash = h;
+            state._tracked = true;
         }
-        return false;
-    }
 
-    function isInCheck(state, color, bottomColor) {
-        const kIdx = findKing(state, color);
-        if (kIdx < 0) return false;
-        return isSquareAttacked(state, kIdx, oppColor(color), bottomColor);
-    }
-
-    function validatePosition(state, sideToMove, bottomColor) {
-        let wKings = 0, bKings = 0;
-        for (let i = 0; i < state.board.length; i++) {
-            const p = state.board[i];
-            if (!p) continue;
-            if (state.blocked[i]) {
-                return 'Không thể đặt quân cờ lên ô bị cấm.';
+        /** Create an immutable-friendly board state object. */
+        function createState(rows, cols, pieces, blocked, bottomColor, fixedBottomColor) {
+            const total = rows * cols;
+            const board = new Array(total).fill(null);
+            const blockedArr = new Uint8Array(total);
+            if (blocked && typeof blocked.length === 'number') {
+                for (let i = 0; i < total; i++) blockedArr[i] = blocked[i] ? 1 : 0;
             }
-            if (p === 'wK') wKings++;
-            else if (p === 'bK') bKings++;
+            if (pieces && typeof pieces.length === 'number') {
+                for (let i = 0; i < total; i++) {
+                    if (pieces[i] && !blockedArr[i]) board[i] = pieces[i];
+                }
+            }
+            return {
+                rows: rows,
+                cols: cols,
+                board: board,
+                blocked: blockedArr,
+                bottomColor: bottomColor || 'w',
+                fixedBottomColor: fixedBottomColor || null
+            };
         }
-        if (wKings > 1 || bKings > 1) {
-            return 'Mỗi phe chỉ được có tối đa 1 quân Vua.';
-        }
-        const defender = oppColor(sideToMove);
-        const defKings = defender === 'w' ? wKings : bKings;
-        if (defKings !== 1) {
-            const defName = defender === 'w' ? 'Trắng' : 'Đen';
-            return 'Phe ' + defName + ' cần có đúng 1 quân Vua để có thể chiếu bí.';
-        }
-        const bot = bottomColor || state.bottomColor || sideToMove;
-        if (isInCheck(state, defender, bot)) {
-            const waitingName = defender === 'w' ? 'Trắng' : 'Đen';
-            return 'Thế cờ không hợp lệ: Vua ' + waitingName + ' đang bị chiếu sẵn dù chưa tới lượt.';
-        }
-        return null;
-    }
 
-    function generatePseudoMoves(state, color) {
-        const rows = state.rows, cols = state.cols;
-        const board = state.board, blocked = state.blocked;
-        const moves = [];
+        function cloneState(state) {
+            return {
+                rows: state.rows,
+                cols: state.cols,
+                board: state.board.slice(),
+                blocked: state.blocked.slice(),
+                bottomColor: state.bottomColor || 'w',
+                fixedBottomColor: state.fixedBottomColor || null
+            };
+        }
 
-        function pushSliding(from, r, c, piece, dirs) {
+        function findKing(state, color) {
+            if (state._tracked) {
+                return color === 'w' ? state.wKingIdx : state.bKingIdx;
+            }
+            const target = color === 'w' ? 'wK' : 'bK';
+            const board = state.board;
+            for (let i = 0; i < board.length; i++) {
+                if (board[i] === target) return i;
+            }
+            return -1;
+        }
+
+        function inBounds(r, c, rows, cols) {
+            return r >= 0 && r < rows && c >= 0 && c < cols;
+        }
+
+        function rayAttacked(state, r, c, dirs, pieceA, pieceB) {
+            const rows = state.rows, cols = state.cols;
+            const board = state.board, blocked = state.blocked;
             for (let d = 0; d < dirs.length; d++) {
                 const dr = dirs[d][0], dc = dirs[d][1];
                 let nr = r + dr, nc = c + dc;
-                while (inBounds(nr, nc, rows, cols)) {
+                while (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
+                    const nIdx = nr * cols + nc;
+                    if (blocked[nIdx]) break;
+                    const p = board[nIdx];
+                    if (p) {
+                        if (p === pieceA || p === pieceB) return true;
+                        break;
+                    }
+                    nr += dr;
+                    nc += dc;
+                }
+            }
+            return false;
+        }
+
+        /** Check whether square idx is attacked by `byColor`, respecting blocked walls. */
+        function isSquareAttacked(state, idx, byColor, bottomColor) {
+            const rows = state.rows, cols = state.cols;
+            const blocked = state.blocked, board = state.board;
+            if (blocked[idx]) return false;
+            const r = Math.floor(idx / cols);
+            const c = idx % cols;
+            const bot = bottomColor || state.bottomColor || 'w';
+            const cp = COLOR_PIECES[byColor];
+
+            // Pawn attacks: bottomColor moves up (dr = -1), so its pawn at (r + 1, c ± 1) attacks (r, c).
+            const pawnRow = r + (byColor === bot ? 1 : -1);
+            const pawnCode = cp.P;
+            if (pawnRow >= 0 && pawnRow < rows) {
+                const rowBase = pawnRow * cols;
+                if (c > 0) {
+                    const pIdx = rowBase + c - 1;
+                    if (!blocked[pIdx] && board[pIdx] === pawnCode) return true;
+                }
+                if (c + 1 < cols) {
+                    const pIdx = rowBase + c + 1;
+                    if (!blocked[pIdx] && board[pIdx] === pawnCode) return true;
+                }
+            }
+
+            // Knight attacks: jumps over any intermediate square.
+            const knightCode = cp.N;
+            for (let i = 0; i < 8; i++) {
+                const nr = r + KNIGHT_DIRS[i][0], nc = c + KNIGHT_DIRS[i][1];
+                if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
+                const nIdx = nr * cols + nc;
+                if (!blocked[nIdx] && board[nIdx] === knightCode) return true;
+            }
+
+            // King attacks.
+            const kingCode = cp.K;
+            for (let i = 0; i < 8; i++) {
+                const kr = r + ALL_DIRS[i][0], kc = c + ALL_DIRS[i][1];
+                if (kr < 0 || kr >= rows || kc < 0 || kc >= cols) continue;
+                const kIdx = kr * cols + kc;
+                if (!blocked[kIdx] && board[kIdx] === kingCode) return true;
+            }
+
+            // Sliding rays: blocked squares stop rays just like obstacles.
+            if (rayAttacked(state, r, c, ORTHO_DIRS, cp.R, cp.Q)) return true;
+            if (rayAttacked(state, r, c, DIAG_DIRS, cp.B, cp.Q)) return true;
+
+            return false;
+        }
+
+        function isInCheck(state, color, bottomColor) {
+            const kIdx = findKing(state, color);
+            if (kIdx < 0) return false;
+            return isSquareAttacked(state, kIdx, oppColor(color), bottomColor);
+        }
+
+        function validatePosition(state, sideToMove, bottomColor) {
+            let wKings = 0, bKings = 0;
+            for (let i = 0; i < state.board.length; i++) {
+                const p = state.board[i];
+                if (!p) continue;
+                if (state.blocked[i]) {
+                    return 'Không thể đặt quân cờ lên ô bị cấm.';
+                }
+                if (p === 'wK') wKings++;
+                else if (p === 'bK') bKings++;
+            }
+            if (wKings > 1 || bKings > 1) {
+                return 'Mỗi phe chỉ được có tối đa 1 quân Vua.';
+            }
+            const defender = oppColor(sideToMove);
+            const defKings = defender === 'w' ? wKings : bKings;
+            if (defKings !== 1) {
+                const defName = defender === 'w' ? 'Trắng' : 'Đen';
+                return 'Phe ' + defName + ' cần có đúng 1 quân Vua để có thể chiếu bí.';
+            }
+            const bot = bottomColor || state.bottomColor || sideToMove;
+            if (isInCheck(state, defender, bot)) {
+                const waitingName = defender === 'w' ? 'Trắng' : 'Đen';
+                return 'Thế cờ không hợp lệ: Vua ' + waitingName + ' đang bị chiếu sẵn dù chưa tới lượt.';
+            }
+            return null;
+        }
+
+        function pushSliding(moves, board, blocked, rows, cols, color, from, r, c, piece, dirs) {
+            for (let d = 0; d < dirs.length; d++) {
+                const dr = dirs[d][0], dc = dirs[d][1];
+                let nr = r + dr, nc = c + dc;
+                while (nr >= 0 && nr < rows && nc >= 0 && nc < cols) {
                     const to = nr * cols + nc;
                     if (blocked[to]) break;
                     const target = board[to];
@@ -202,10 +267,10 @@
             }
         }
 
-        function pushStep(from, r, c, piece, offsets) {
+        function pushStep(moves, board, blocked, rows, cols, color, from, r, c, piece, offsets) {
             for (let i = 0; i < offsets.length; i++) {
                 const nr = r + offsets[i][0], nc = c + offsets[i][1];
-                if (!inBounds(nr, nc, rows, cols)) continue;
+                if (nr < 0 || nr >= rows || nc < 0 || nc >= cols) continue;
                 const to = nr * cols + nc;
                 if (blocked[to]) continue;
                 const target = board[to];
@@ -215,1038 +280,1212 @@
             }
         }
 
-        const bot = state.bottomColor || 'w';
-        const pawnDr = color === bot ? -1 : 1;
-        for (let idx = 0; idx < board.length; idx++) {
-            const piece = board[idx];
-            if (!piece || piece[0] !== color) continue;
-            const r = Math.floor(idx / cols), c = idx % cols;
-            const type = piece[1];
+        function generatePseudoMoves(state, color) {
+            const rows = state.rows, cols = state.cols;
+            const board = state.board, blocked = state.blocked;
+            const moves = [];
+            const bot = state.bottomColor || 'w';
+            const pawnDr = color === bot ? -1 : 1;
 
-            if (type === 'K') pushStep(idx, r, c, piece, ALL_DIRS);
-            else if (type === 'N') pushStep(idx, r, c, piece, KNIGHT_DIRS);
-            else if (type === 'R') pushSliding(idx, r, c, piece, ORTHO_DIRS);
-            else if (type === 'B') pushSliding(idx, r, c, piece, DIAG_DIRS);
-            else if (type === 'Q') pushSliding(idx, r, c, piece, ALL_DIRS);
-            else if (type === 'P') {
-                const fr = r + pawnDr;
-                if (fr >= 0 && fr < rows) {
-                    const fwdIdx = fr * cols + c;
-                    if (!blocked[fwdIdx] && !board[fwdIdx]) {
-                        moves.push({ from: idx, to: fwdIdx, piece: piece, captured: null });
-                    }
-                    for (let dc = -1; dc <= 1; dc += 2) {
-                        const nc = c + dc;
-                        if (nc < 0 || nc >= cols) continue;
-                        const capIdx = fr * cols + nc;
-                        if (!blocked[capIdx] && board[capIdx] && board[capIdx][0] !== color) {
-                            moves.push({ from: idx, to: capIdx, piece: piece, captured: board[capIdx] });
+            for (let idx = 0; idx < board.length; idx++) {
+                const piece = board[idx];
+                if (!piece || piece[0] !== color) continue;
+                const r = Math.floor(idx / cols), c = idx % cols;
+                const type = piece[1];
+
+                if (type === 'K') pushStep(moves, board, blocked, rows, cols, color, idx, r, c, piece, ALL_DIRS);
+                else if (type === 'N') pushStep(moves, board, blocked, rows, cols, color, idx, r, c, piece, KNIGHT_DIRS);
+                else if (type === 'R') pushSliding(moves, board, blocked, rows, cols, color, idx, r, c, piece, ORTHO_DIRS);
+                else if (type === 'B') pushSliding(moves, board, blocked, rows, cols, color, idx, r, c, piece, DIAG_DIRS);
+                else if (type === 'Q') pushSliding(moves, board, blocked, rows, cols, color, idx, r, c, piece, ALL_DIRS);
+                else if (type === 'P') {
+                    const fr = r + pawnDr;
+                    if (fr >= 0 && fr < rows) {
+                        const fwdIdx = fr * cols + c;
+                        if (!blocked[fwdIdx] && !board[fwdIdx]) {
+                            moves.push({ from: idx, to: fwdIdx, piece: piece, captured: null });
+                        }
+                        for (let dc = -1; dc <= 1; dc += 2) {
+                            const nc = c + dc;
+                            if (nc < 0 || nc >= cols) continue;
+                            const capIdx = fr * cols + nc;
+                            if (!blocked[capIdx] && board[capIdx] && board[capIdx][0] !== color) {
+                                moves.push({ from: idx, to: capIdx, piece: piece, captured: board[capIdx] });
+                            }
                         }
                     }
                 }
             }
+            return moves;
         }
-        return moves;
-    }
 
-    function applyMove(state, move) {
-        state.board[move.to] = move.piece;
-        state.board[move.from] = null;
-    }
-
-    function undoMove(state, move) {
-        state.board[move.from] = move.piece;
-        state.board[move.to] = move.captured;
-    }
-
-    function generateLegalMoves(state, color) {
-        const pseudo = generatePseudoMoves(state, color);
-        const legal = [];
-        const enemy = oppColor(color);
-        for (let i = 0; i < pseudo.length; i++) {
-            const m = pseudo[i];
-            applyMove(state, m);
-            if (!isInCheck(state, color)) {
-                m.givesCheck = isInCheck(state, enemy);
-                legal.push(m);
+        function applyMove(state, move) {
+            const from = move.from;
+            const to = move.to;
+            const piece = move.piece;
+            const captured = move.captured;
+            state.board[to] = piece;
+            state.board[from] = null;
+            if (state._tracked) {
+                if (piece === 'wK') state.wKingIdx = to;
+                else if (piece === 'bK') state.bKingIdx = to;
+                if (captured === 'wK') state.wKingIdx = -1;
+                else if (captured === 'bK') state.bKingIdx = -1;
+                if (USE_BIGINT) {
+                    const pid = PIECE_ID[piece];
+                    let h = state.zHash ^ ZOBRIST[from * 12 + pid] ^ ZOBRIST[to * 12 + pid];
+                    if (captured) h ^= ZOBRIST[to * 12 + PIECE_ID[captured]];
+                    state.zHash = h;
+                }
             }
-            undoMove(state, m);
-        }
-        // Order checks and captures first to prune/cache faster.
-        legal.sort(function (a, b) {
-            const sa = (a.givesCheck ? 2 : 0) + (a.captured ? 1 : 0);
-            const sb = (b.givesCheck ? 2 : 0) + (b.captured ? 1 : 0);
-            return sb - sa;
-        });
-        return legal;
-    }
-
-    function stateKey(state, turn) {
-        let out = turn + ':';
-        for (let i = 0; i < state.board.length; i++) {
-            out += state.board[i] || '..';
-        }
-        return out;
-    }
-
-    function formatMove(move, rows, cols, suffix) {
-        const meta = PIECE_META[move.piece];
-        const from = coordName(move.from, rows, cols);
-        const to = coordName(move.to, rows, cols);
-        const sep = move.captured ? '×' : '→';
-        return meta.symbol + (meta.letter ? ' ' : '') + from + sep + to + (suffix || '');
-    }
-
-    /**
-     * Exhaustive forced checkmate solver.
-     * Computes exact minimax attacker-move distance to forced mate within `maxMoves`.
-     */
-    function solveForcedMate(initialState, sideToMove, maxMoves, options) {
-        const opts = Object.assign({
-            exactMode: true,
-            findAllFirstMoves: true,
-            maxNodes: 1500000,
-            timeLimitMs: 8000,
-            bottomColor: sideToMove
-        }, options || {});
-
-        const state = cloneState(initialState);
-        state.bottomColor = opts.bottomColor || sideToMove;
-
-        const err = validatePosition(state, sideToMove, state.bottomColor);
-        if (err) return { ok: false, error: err };
-
-        const attacker = sideToMove;
-        const defender = oppColor(attacker);
-        const startMs = Date.now();
-        let nodes = 0;
-        let aborted = false;
-        const tt = new Map();
-        const MAX_TT = 250000;
-
-        function setTT(key, entry) {
-            if (tt.size >= MAX_TT && !tt.has(key)) return;
-            tt.set(key, entry);
         }
 
-        function checkLimits() {
-            nodes++;
-            if (nodes > opts.maxNodes || (nodes & 4095) === 0 && (Date.now() - startMs > opts.timeLimitMs)) {
-                aborted = true;
+        function undoMove(state, move) {
+            const from = move.from;
+            const to = move.to;
+            const piece = move.piece;
+            const captured = move.captured;
+            state.board[from] = piece;
+            state.board[to] = captured;
+            if (state._tracked) {
+                if (piece === 'wK') state.wKingIdx = from;
+                else if (piece === 'bK') state.bKingIdx = from;
+                if (captured === 'wK') state.wKingIdx = to;
+                else if (captured === 'bK') state.bKingIdx = to;
+                if (USE_BIGINT) {
+                    const pid = PIECE_ID[piece];
+                    let h = state.zHash ^ ZOBRIST[from * 12 + pid] ^ ZOBRIST[to * 12 + pid];
+                    if (captured) h ^= ZOBRIST[to * 12 + PIECE_ID[captured]];
+                    state.zHash = h;
+                }
             }
-            return aborted;
+        }
+
+        function hasAnyLegalMove(state, color) {
+            const pseudo = generatePseudoMoves(state, color);
+            for (let i = 0; i < pseudo.length; i++) {
+                const m = pseudo[i];
+                applyMove(state, m);
+                const legal = !isInCheck(state, color);
+                undoMove(state, m);
+                if (legal) return true;
+            }
+            return false;
+        }
+
+        function generateLegalMoves(state, color) {
+            const pseudo = generatePseudoMoves(state, color);
+            const legal = [];
+            const enemy = oppColor(color);
+            for (let i = 0; i < pseudo.length; i++) {
+                const m = pseudo[i];
+                applyMove(state, m);
+                if (!isInCheck(state, color)) {
+                    m.givesCheck = isInCheck(state, enemy);
+                    legal.push(m);
+                }
+                undoMove(state, m);
+            }
+            // Order checks and captures first to prune/cache faster.
+            legal.sort(function (a, b) {
+                const sa = (a.givesCheck ? 2 : 0) + (a.captured ? 1 : 0);
+                const sb = (b.givesCheck ? 2 : 0) + (b.captured ? 1 : 0);
+                return sb - sa;
+            });
+            return legal;
+        }
+
+        function stateKey(state, turn) {
+            if (USE_BIGINT && state._tracked && state.board.length <= MAX_SQUARES) {
+                return turn === 'b' ? (state.zHash ^ ZOBRIST_TURN_B) : state.zHash;
+            }
+            let out = turn + ':';
+            for (let i = 0; i < state.board.length; i++) {
+                out += state.board[i] || '..';
+            }
+            return out;
+        }
+
+        function formatMove(move, rows, cols, suffix) {
+            const meta = PIECE_META[move.piece];
+            const from = coordName(move.from, rows, cols);
+            const to = coordName(move.to, rows, cols);
+            const sep = move.captured ? '×' : '→';
+            return meta.symbol + (meta.letter ? ' ' : '') + from + sep + to + (suffix || '');
         }
 
         /**
-         * Returns exact forced-mate distance in attacker moves (1..budget), or Infinity if impossible within budget.
+         * Exhaustive forced checkmate solver.
+         * Computes exact minimax attacker-move distance to forced mate within `maxMoves`.
          */
-        function search(turn, budget, noLimit) {
-            if (!noLimit && (aborted || checkLimits())) return Infinity;
-
-            const key = stateKey(state, turn);
-            const cached = tt.get(key);
-            if (cached) {
-                if (cached.exact !== undefined) {
-                    return cached.exact <= budget ? cached.exact : Infinity;
-                }
-                if (cached.failBudget !== undefined && budget <= cached.failBudget) {
-                    return Infinity;
-                }
-            }
-
-            if (turn === attacker) {
-                if (budget <= 0) return Infinity;
-                const moves = generateLegalMoves(state, attacker);
-                if (moves.length === 0) {
-                    setTT(key, { failBudget: Infinity });
-                    return Infinity;
-                }
-
-                let best = Infinity;
-                for (let i = 0; i < moves.length; i++) {
-                    const m = moves[i];
-                    applyMove(state, m);
-                    const defMoves = generateLegalMoves(state, defender);
-                    let dist;
-                    if (defMoves.length === 0) {
-                        dist = isInCheck(state, defender) ? 1 : Infinity;
-                    } else if (budget === 1) {
-                        dist = Infinity;
-                    } else {
-                        dist = 1 + search(defender, budget - 1, noLimit);
-                    }
-                    undoMove(state, m);
-
-                    if (!noLimit && aborted) return Infinity;
-                    if (dist < best) best = dist;
-                    if (best === 1) break;
-                }
-
-                if (best < Infinity) setTT(key, { exact: best });
-                else if (!aborted || noLimit) setTT(key, { failBudget: Math.max(cached && cached.failBudget || 0, budget) });
-                return best;
-            } else {
-                const moves = generateLegalMoves(state, defender);
-                if (moves.length === 0) {
-                    // Defender has no moves here only if reached directly; caller handles mate/stalemate.
-                    return isInCheck(state, defender) ? 0 : Infinity;
-                }
-
-                let worst = 0;
-                for (let i = 0; i < moves.length; i++) {
-                    const m = moves[i];
-                    applyMove(state, m);
-                    const dist = search(attacker, budget, noLimit);
-                    undoMove(state, m);
-
-                    if (!noLimit && aborted) return Infinity;
-                    if (dist === Infinity) {
-                        if (!aborted || noLimit) setTT(key, { failBudget: Math.max(cached && cached.failBudget || 0, budget) });
-                        return Infinity;
-                    }
-                    if (dist > worst) worst = dist;
-                }
-
-                setTT(key, { exact: worst });
-                return worst;
-            }
-        }
-
-        function buildTree(turn, budget, moveJustPlayed, ply) {
-            if (turn === defender) {
-                const defMoves = generateLegalMoves(state, defender);
-                if (defMoves.length === 0) {
-                    return {
-                        move: moveJustPlayed,
-                        notation: formatMove(moveJustPlayed, state.rows, state.cols, '#'),
-                        mate: true,
-                        ply: ply,
-                        children: []
-                    };
-                }
-
-                // Evaluate each defender response to sort longest resistance first.
-                const entries = [];
-                for (let i = 0; i < defMoves.length; i++) {
-                    const rm = defMoves[i];
-                    applyMove(state, rm);
-                    const dist = search(attacker, budget, true);
-                    const child = buildTree(attacker, budget, rm, ply + 1);
-                    undoMove(state, rm);
-                    entries.push({ dist: dist, child: child });
-                }
-                entries.sort(function (a, b) { return b.dist - a.dist; });
-
-                return {
-                    move: moveJustPlayed,
-                    notation: formatMove(moveJustPlayed, state.rows, state.cols, moveJustPlayed.givesCheck ? '+' : ''),
-                    mate: false,
-                    ply: ply,
-                    children: entries.map(function (e) { return e.child; })
-                };
-            } else {
-                // Pick the shortest winning attacker move within budget.
-                const attMoves = generateLegalMoves(state, attacker);
-                let bestMove = null;
-                let bestDist = Infinity;
-                for (let i = 0; i < attMoves.length; i++) {
-                    const am = attMoves[i];
-                    applyMove(state, am);
-                    const defMoves = generateLegalMoves(state, defender);
-                    let dist;
-                    if (defMoves.length === 0) {
-                        dist = isInCheck(state, defender) ? 1 : Infinity;
-                    } else if (budget === 1) {
-                        dist = Infinity;
-                    } else {
-                        dist = 1 + search(defender, budget - 1, true);
-                    }
-                    undoMove(state, am);
-                    if (dist < bestDist) {
-                        bestDist = dist;
-                        bestMove = am;
-                        if (bestDist === 1) break;
-                    }
-                }
-
-                applyMove(state, bestMove);
-                const replyNode = buildTree(defender, budget - 1, bestMove, ply + 1);
-                undoMove(state, bestMove);
-
-                return {
-                    move: moveJustPlayed,
-                    notation: formatMove(moveJustPlayed, state.rows, state.cols, moveJustPlayed.givesCheck ? '+' : ''),
-                    mate: false,
-                    ply: ply,
-                    children: [replyNode]
-                };
-            }
-        }
-
-        const rootMoves = generateLegalMoves(state, attacker);
-        if (rootMoves.length === 0) {
-            return {
-                ok: true,
-                solutions: [],
-                nodes: nodes,
-                elapsedMs: Date.now() - startMs,
-                aborted: false,
-                reason: isInCheck(state, attacker) ? 'Bên đi trước đã bị chiếu bí sẵn.' : 'Bên đi trước không còn nước đi hợp lệ (hòa cờ).'
-            };
-        }
-
-        const candidates = [];
-        for (let i = 0; i < rootMoves.length; i++) {
-            if (aborted || checkLimits()) break;
-            const m = rootMoves[i];
-            applyMove(state, m);
-            const defMoves = generateLegalMoves(state, defender);
-            let dist;
-            if (defMoves.length === 0) {
-                dist = isInCheck(state, defender) ? 1 : Infinity;
-            } else if (maxMoves === 1) {
-                dist = Infinity;
-            } else {
-                dist = 1 + search(defender, maxMoves - 1);
-            }
-            undoMove(state, m);
-
-            if (aborted) break;
-
-            const matches = opts.exactMode ? (dist === maxMoves) : (dist <= maxMoves);
-            if (matches) {
-                candidates.push({ move: m, mateIn: dist });
-                if (!opts.findAllFirstMoves && (opts.exactMode || dist === 1)) break;
-            }
-        }
-
-        candidates.sort(function (a, b) { return a.mateIn - b.mateIn; });
-
-        const solutions = candidates.map(function (c) {
-            applyMove(state, c.move);
-            const tree = buildTree(defender, c.mateIn - 1, c.move, 1);
-            undoMove(state, c.move);
-            return {
-                mateIn: c.mateIn,
-                firstMove: c.move,
-                tree: tree
-            };
-        });
-
-        return {
-            ok: true,
-            solutions: solutions,
-            nodes: nodes,
-            elapsedMs: Date.now() - startMs,
-            aborted: aborted
-        };
-    }
-
-    function randInt(min, max) {
-        return min + Math.floor(Math.random() * (max - min + 1));
-    }
-
-    function shuffleInPlace(arr) {
-        for (let i = arr.length - 1; i > 0; i--) {
-            const j = Math.floor(Math.random() * (i + 1));
-            const tmp = arr[i];
-            arr[i] = arr[j];
-            arr[j] = tmp;
-        }
-        return arr;
-    }
-
-    function createMatePuzzleGenerator(options) {
-        const opts = Object.assign({
-            targetN: randInt(1, 8),
-            maxAttempts: 160,
-            maxTotalMs: 2200
-        }, options || {});
-        const targetN = Math.max(1, Math.min(8, opts.targetN));
-        const startMs = Date.now();
-        let attempts = 0;
-        let bestFallback = null;
-
-        const ATT_POOL = ['Q', 'R', 'R', 'B', 'B', 'N', 'N', 'P', 'P', 'P'];
-        const DEF_POOL = ['P', 'P', 'P', 'N', 'B', 'R', 'Q'];
-
-        function countPieces(st) {
-            let count = 0;
-            for (let i = 0; i < st.board.length; i++) {
-                if (st.board[i]) count++;
-            }
-            return count;
-        }
-
-        function buildCandidateState() {
-            const side = Math.random() < 0.5 ? 'w' : 'b';
-            const def = oppColor(side);
-            let rows, cols, attExtraMin, attExtraMax, defExtraMin, defExtraMax, maxBlockedFrac;
-
-            if (targetN === 1) {
-                rows = randInt(3, 9);
-                cols = randInt(3, 9);
-                attExtraMin = 2; attExtraMax = 5;
-                defExtraMin = 1; defExtraMax = 4;
-                maxBlockedFrac = 0.2;
-            } else if (targetN <= 3) {
-                rows = randInt(4, 7);
-                cols = randInt(4, 7);
-                attExtraMin = 2; attExtraMax = 4;
-                defExtraMin = 1; defExtraMax = 3;
-                maxBlockedFrac = 0.16;
-            } else if (targetN <= 5) {
-                rows = randInt(4, 6);
-                cols = randInt(4, 6);
-                attExtraMin = 2; attExtraMax = 3;
-                defExtraMin = 1; defExtraMax = 2;
-                maxBlockedFrac = 0.14;
-            } else {
-                rows = randInt(4, 5);
-                cols = randInt(4, 5);
-                attExtraMin = 1; attExtraMax = 3;
-                defExtraMin = 0; defExtraMax = 2;
-                maxBlockedFrac = 0.12;
-            }
-
-            const total = rows * cols;
-            const avail = new Array(total);
-            for (let i = 0; i < total; i++) avail[i] = i;
-            shuffleInPlace(avail);
-
-            const nAttExtra = randInt(attExtraMin, attExtraMax);
-            const nDefExtra = randInt(defExtraMin, defExtraMax);
-            const includeAttKing = Math.random() < 0.85;
-            const minNeeded = 1 + (includeAttKing ? 1 : 0) + nAttExtra + nDefExtra;
-            if (avail.length < minNeeded + 1) return null;
-
-            const blocked = new Uint8Array(total);
-            const maxB = Math.min(Math.floor(total * maxBlockedFrac), avail.length - minNeeded - 1);
-            const bCount = maxB > 0 ? randInt(0, maxB) : 0;
-            for (let i = 0; i < bCount; i++) blocked[avail.pop()] = 1;
-
-            const board = new Array(total).fill(null);
-            board[avail.pop()] = def + 'K';
-            if (includeAttKing && avail.length) board[avail.pop()] = side + 'K';
-
-            // Guarantee at least one active piece (Q/R/B/N) so mate is achievable.
-            const leadChoices = ['Q', 'R', 'R', 'B', 'N'];
-            board[avail.pop()] = side + leadChoices[randInt(0, leadChoices.length - 1)];
-            for (let i = 1; i < nAttExtra && avail.length; i++) {
-                board[avail.pop()] = side + ATT_POOL[randInt(0, ATT_POOL.length - 1)];
-            }
-            for (let i = 0; i < nDefExtra && avail.length; i++) {
-                board[avail.pop()] = def + DEF_POOL[randInt(0, DEF_POOL.length - 1)];
-            }
-
-            const st = createState(rows, cols, board, blocked, side, null);
-            if (validatePosition(st, side, side)) return null;
-            return { state: st, side: side };
-        }
-
-        function verifyExact(st, side, n) {
-            if (validatePosition(st, side, side)) return null;
-            const res = solveForcedMate(st, side, n, {
+        function solveForcedMate(initialState, sideToMove, maxMoves, options) {
+            const opts = Object.assign({
                 exactMode: true,
                 findAllFirstMoves: true,
-                maxNodes: 250000,
-                timeLimitMs: 450,
-                bottomColor: side
-            });
-            if (res.ok && !res.aborted && res.solutions.length > 0) {
-                return { state: cloneState(st), side: side, n: n, solutions: res.solutions };
+                maxNodes: 1500000,
+                timeLimitMs: 8000,
+                bottomColor: sideToMove,
+                sharedTT: null
+            }, options || {});
+
+            const state = cloneState(initialState);
+            state.bottomColor = opts.bottomColor || sideToMove;
+            syncKingAndHash(state);
+
+            const err = validatePosition(state, sideToMove, state.bottomColor);
+            if (err) return { ok: false, error: err };
+
+            const attacker = sideToMove;
+            const defender = oppColor(attacker);
+            const startMs = Date.now();
+            let nodes = 0;
+            let aborted = false;
+            const tt = opts.sharedTT || new Map();
+            const MAX_TT = 250000;
+
+            function setTT(key, entry) {
+                if (tt.size >= MAX_TT && !tt.has(key)) return;
+                tt.set(key, entry);
             }
-            return null;
+
+            function checkLimits() {
+                nodes++;
+                if (nodes > opts.maxNodes || ((nodes & 4095) === 0 && (Date.now() - startMs > opts.timeLimitMs))) {
+                    aborted = true;
+                }
+                return aborted;
+            }
+
+            /**
+             * Returns exact forced-mate distance in attacker moves (1..budget for attacker, 0..budget for defender),
+             * or Infinity if impossible within budget.
+             */
+            function search(turn, budget, deadlineMs, inCheckHint) {
+                if (deadlineMs) {
+                    if ((++nodes & 1023) === 0 && Date.now() > deadlineMs) return Infinity;
+                } else if (aborted || checkLimits()) {
+                    return Infinity;
+                }
+
+                const key = stateKey(state, turn);
+                const cached = tt.get(key);
+                if (cached) {
+                    if (cached.exact !== undefined) {
+                        return cached.exact <= budget ? cached.exact : Infinity;
+                    }
+                    if (cached.failBudget !== undefined && budget <= cached.failBudget) {
+                        return Infinity;
+                    }
+                }
+
+                if (turn === attacker) {
+                    if (budget <= 0) return Infinity;
+                    const moves = generateLegalMoves(state, attacker);
+                    if (moves.length === 0) {
+                        setTT(key, { failBudget: Infinity });
+                        return Infinity;
+                    }
+
+                    let best = Infinity;
+                    let bestFrom = -1;
+                    let bestTo = -1;
+                    for (let i = 0; i < moves.length; i++) {
+                        const m = moves[i];
+                        const effBudget = best < Infinity ? (best - 1) : budget;
+                        if (effBudget <= 0) break;
+
+                        let dist;
+                        if (effBudget === 1) {
+                            if (!m.givesCheck) continue;
+                            applyMove(state, m);
+                            dist = hasAnyLegalMove(state, defender) ? Infinity : 1;
+                            undoMove(state, m);
+                        } else {
+                            applyMove(state, m);
+                            const sub = search(defender, effBudget - 1, deadlineMs, m.givesCheck);
+                            dist = sub === Infinity ? Infinity : (1 + sub);
+                            undoMove(state, m);
+                        }
+
+                        if (!deadlineMs && aborted) return Infinity;
+                        if (dist < best) {
+                            best = dist;
+                            bestFrom = m.from;
+                            bestTo = m.to;
+                            if (best === 1) break;
+                        }
+                    }
+
+                    if (best < Infinity) {
+                        setTT(key, { exact: best, bestFrom: bestFrom, bestTo: bestTo });
+                    } else if (!aborted && !deadlineMs) {
+                        setTT(key, { failBudget: Math.max((cached && cached.failBudget) || 0, budget) });
+                    }
+                    return best;
+                } else {
+                    const moves = generateLegalMoves(state, defender);
+                    if (moves.length === 0) {
+                        const inChk = inCheckHint !== undefined ? inCheckHint : isInCheck(state, defender);
+                        if (inChk) {
+                            setTT(key, { exact: 0 });
+                            return 0;
+                        }
+                        setTT(key, { failBudget: Infinity });
+                        return Infinity;
+                    }
+                    if (budget <= 0) {
+                        if (!aborted && !deadlineMs) {
+                            setTT(key, { failBudget: Math.max((cached && cached.failBudget) || 0, 0) });
+                        }
+                        return Infinity;
+                    }
+
+                    let worst = 0;
+                    for (let i = 0; i < moves.length; i++) {
+                        const m = moves[i];
+                        applyMove(state, m);
+                        const dist = search(attacker, budget, deadlineMs);
+                        undoMove(state, m);
+
+                        if (!deadlineMs && aborted) return Infinity;
+                        if (dist === Infinity) {
+                            if (!aborted && !deadlineMs) {
+                                setTT(key, { failBudget: Math.max((cached && cached.failBudget) || 0, budget) });
+                            }
+                            return Infinity;
+                        }
+                        if (dist > worst) worst = dist;
+                    }
+
+                    setTT(key, { exact: worst });
+                    return worst;
+                }
+            }
+
+            const BUILD_SAFETY_MS = 2500;
+
+            function buildTree(turn, budget, moveJustPlayed, ply, buildDeadline) {
+                if (turn === defender) {
+                    const defMoves = generateLegalMoves(state, defender);
+                    if (defMoves.length === 0) {
+                        return {
+                            move: moveJustPlayed,
+                            notation: formatMove(moveJustPlayed, state.rows, state.cols, '#'),
+                            mate: true,
+                            ply: ply,
+                            children: []
+                        };
+                    }
+                    if (budget <= 0 || Date.now() > buildDeadline) {
+                        return {
+                            move: moveJustPlayed,
+                            notation: formatMove(moveJustPlayed, state.rows, state.cols, moveJustPlayed.givesCheck ? '+' : ''),
+                            mate: false,
+                            ply: ply,
+                            children: []
+                        };
+                    }
+
+                    // Evaluate each defender response to sort longest resistance first.
+                    const entries = [];
+                    for (let i = 0; i < defMoves.length; i++) {
+                        const rm = defMoves[i];
+                        applyMove(state, rm);
+                        const dist = search(attacker, budget, buildDeadline);
+                        const child = buildTree(attacker, budget, rm, ply + 1, buildDeadline);
+                        undoMove(state, rm);
+                        entries.push({ dist: dist, child: child });
+                    }
+                    entries.sort(function (a, b) { return b.dist - a.dist; });
+
+                    return {
+                        move: moveJustPlayed,
+                        notation: formatMove(moveJustPlayed, state.rows, state.cols, moveJustPlayed.givesCheck ? '+' : ''),
+                        mate: false,
+                        ply: ply,
+                        children: entries.map(function (e) { return e.child; })
+                    };
+                } else {
+                    const attMoves = generateLegalMoves(state, attacker);
+                    let bestMove = null;
+                    let bestDist = Infinity;
+
+                    // Fast path: reuse cached winning move from TT
+                    const key = stateKey(state, attacker);
+                    const cached = tt.get(key);
+                    if (cached && cached.exact !== undefined && cached.exact <= budget && cached.bestFrom >= 0) {
+                        for (let i = 0; i < attMoves.length; i++) {
+                            if (attMoves[i].from === cached.bestFrom && attMoves[i].to === cached.bestTo) {
+                                bestMove = attMoves[i];
+                                bestDist = cached.exact;
+                                break;
+                            }
+                        }
+                    }
+
+                    if (!bestMove) {
+                        for (let i = 0; i < attMoves.length; i++) {
+                            const am = attMoves[i];
+                            const effBudget = bestDist < Infinity ? (bestDist - 1) : budget;
+                            if (effBudget <= 0) break;
+
+                            let dist;
+                            if (effBudget === 1) {
+                                if (!am.givesCheck) continue;
+                                applyMove(state, am);
+                                dist = hasAnyLegalMove(state, defender) ? Infinity : 1;
+                                undoMove(state, am);
+                            } else {
+                                applyMove(state, am);
+                                const sub = search(defender, effBudget - 1, buildDeadline, am.givesCheck);
+                                dist = sub === Infinity ? Infinity : (1 + sub);
+                                undoMove(state, am);
+                            }
+
+                            if (dist < bestDist) {
+                                bestDist = dist;
+                                bestMove = am;
+                                if (bestDist === 1) break;
+                            }
+                            if (Date.now() > buildDeadline && bestMove) break;
+                        }
+                    }
+
+                    if (!bestMove) {
+                        return {
+                            move: moveJustPlayed,
+                            notation: formatMove(moveJustPlayed, state.rows, state.cols, moveJustPlayed.givesCheck ? '+' : ''),
+                            mate: false,
+                            ply: ply,
+                            children: []
+                        };
+                    }
+
+                    applyMove(state, bestMove);
+                    const replyNode = buildTree(defender, Math.min(budget - 1, bestDist - 1), bestMove, ply + 1, buildDeadline);
+                    undoMove(state, bestMove);
+
+                    return {
+                        move: moveJustPlayed,
+                        notation: formatMove(moveJustPlayed, state.rows, state.cols, moveJustPlayed.givesCheck ? '+' : ''),
+                        mate: false,
+                        ply: ply,
+                        children: [replyNode]
+                    };
+                }
+            }
+
+            const rootMoves = generateLegalMoves(state, attacker);
+            if (rootMoves.length === 0) {
+                return {
+                    ok: true,
+                    solutions: [],
+                    nodes: nodes,
+                    elapsedMs: Date.now() - startMs,
+                    aborted: false,
+                    reason: isInCheck(state, attacker) ? 'Bên đi trước đã bị chiếu bí sẵn.' : 'Bên đi trước không còn nước đi hợp lệ (hòa cờ).'
+                };
+            }
+
+            const candidates = [];
+            for (let i = 0; i < rootMoves.length; i++) {
+                if (aborted || checkLimits()) break;
+                const m = rootMoves[i];
+
+                let dist;
+                if (maxMoves === 1) {
+                    if (!m.givesCheck) continue;
+                    applyMove(state, m);
+                    dist = hasAnyLegalMove(state, defender) ? Infinity : 1;
+                    undoMove(state, m);
+                } else {
+                    applyMove(state, m);
+                    const sub = search(defender, maxMoves - 1, 0, m.givesCheck);
+                    dist = sub === Infinity ? Infinity : (1 + sub);
+                    undoMove(state, m);
+                }
+
+                if (aborted) break;
+
+                const matches = opts.exactMode ? (dist === maxMoves) : (dist <= maxMoves);
+                if (matches) {
+                    candidates.push({ move: m, mateIn: dist });
+                    if (!opts.findAllFirstMoves && (opts.exactMode || dist === 1)) break;
+                }
+            }
+
+            candidates.sort(function (a, b) { return a.mateIn - b.mateIn; });
+
+            const solutions = candidates.map(function (c) {
+                applyMove(state, c.move);
+                const tree = buildTree(defender, c.mateIn - 1, c.move, 1, Date.now() + BUILD_SAFETY_MS);
+                undoMove(state, c.move);
+                return {
+                    mateIn: c.mateIn,
+                    firstMove: c.move,
+                    tree: tree
+                };
+            });
+
+            return {
+                ok: true,
+                solutions: solutions,
+                nodes: nodes,
+                elapsedMs: Date.now() - startMs,
+                aborted: aborted
+            };
         }
 
-        function step() {
-            if (attempts >= opts.maxAttempts || (Date.now() - startMs) >= opts.maxTotalMs) {
-                return bestFallback ? { done: true, puzzle: bestFallback } : { done: true, puzzle: null };
-            }
-            attempts++;
-            const cand = buildCandidateState();
-            if (!cand) return { done: false, puzzle: null };
+        function randInt(min, max) {
+            return min + Math.floor(Math.random() * (max - min + 1));
+        }
 
-            const maxSearch = targetN <= 3 ? targetN + 1 : 8;
-            let foundSol = null;
-            for (let d = 1; d <= maxSearch; d++) {
-                const res = solveForcedMate(cand.state, cand.side, d, {
+        function shuffleInPlace(arr) {
+            for (let i = arr.length - 1; i > 0; i--) {
+                const j = Math.floor(Math.random() * (i + 1));
+                const tmp = arr[i];
+                arr[i] = arr[j];
+                arr[j] = tmp;
+            }
+            return arr;
+        }
+
+        function createMatePuzzleGenerator(options) {
+            const opts = Object.assign({
+                targetN: randInt(1, 8),
+                maxAttempts: 160,
+                maxTotalMs: 2200
+            }, options || {});
+            const targetN = Math.max(1, Math.min(8, opts.targetN));
+            const startMs = Date.now();
+            let attempts = 0;
+            let bestFallback = null;
+
+            const ATT_POOL = ['Q', 'R', 'R', 'B', 'B', 'N', 'N', 'P', 'P', 'P'];
+            const DEF_POOL = ['P', 'P', 'P', 'N', 'B', 'R', 'Q'];
+
+            function countPieces(st) {
+                let count = 0;
+                for (let i = 0; i < st.board.length; i++) {
+                    if (st.board[i]) count++;
+                }
+                return count;
+            }
+
+            function buildCandidateState() {
+                const side = Math.random() < 0.5 ? 'w' : 'b';
+                const def = oppColor(side);
+                let rows, cols, attExtraMin, attExtraMax, defExtraMin, defExtraMax, maxBlockedFrac;
+
+                if (targetN === 1) {
+                    rows = randInt(3, 9);
+                    cols = randInt(3, 9);
+                    attExtraMin = 2; attExtraMax = 5;
+                    defExtraMin = 1; defExtraMax = 4;
+                    maxBlockedFrac = 0.2;
+                } else if (targetN <= 3) {
+                    rows = randInt(4, 7);
+                    cols = randInt(4, 7);
+                    attExtraMin = 2; attExtraMax = 4;
+                    defExtraMin = 1; defExtraMax = 3;
+                    maxBlockedFrac = 0.16;
+                } else if (targetN <= 5) {
+                    rows = randInt(4, 6);
+                    cols = randInt(4, 6);
+                    attExtraMin = 2; attExtraMax = 3;
+                    defExtraMin = 1; defExtraMax = 2;
+                    maxBlockedFrac = 0.14;
+                } else {
+                    rows = randInt(4, 5);
+                    cols = randInt(4, 5);
+                    attExtraMin = 1; attExtraMax = 3;
+                    defExtraMin = 0; defExtraMax = 2;
+                    maxBlockedFrac = 0.12;
+                }
+
+                const total = rows * cols;
+                const avail = new Array(total);
+                for (let i = 0; i < total; i++) avail[i] = i;
+                shuffleInPlace(avail);
+
+                const nAttExtra = randInt(attExtraMin, attExtraMax);
+                const nDefExtra = randInt(defExtraMin, defExtraMax);
+                const includeAttKing = Math.random() < 0.85;
+                const minNeeded = 1 + (includeAttKing ? 1 : 0) + nAttExtra + nDefExtra;
+                if (avail.length < minNeeded + 1) return null;
+
+                const blocked = new Uint8Array(total);
+                const maxB = Math.min(Math.floor(total * maxBlockedFrac), avail.length - minNeeded - 1);
+                const bCount = maxB > 0 ? randInt(0, maxB) : 0;
+                for (let i = 0; i < bCount; i++) blocked[avail.pop()] = 1;
+
+                const board = new Array(total).fill(null);
+                board[avail.pop()] = def + 'K';
+                if (includeAttKing && avail.length) board[avail.pop()] = side + 'K';
+
+                // Guarantee at least one active piece (Q/R/B/N) so mate is achievable.
+                const leadChoices = ['Q', 'R', 'R', 'B', 'N'];
+                board[avail.pop()] = side + leadChoices[randInt(0, leadChoices.length - 1)];
+                for (let i = 1; i < nAttExtra && avail.length; i++) {
+                    board[avail.pop()] = side + ATT_POOL[randInt(0, ATT_POOL.length - 1)];
+                }
+                for (let i = 0; i < nDefExtra && avail.length; i++) {
+                    board[avail.pop()] = def + DEF_POOL[randInt(0, DEF_POOL.length - 1)];
+                }
+
+                const st = createState(rows, cols, board, blocked, side, null);
+                if (validatePosition(st, side, side)) return null;
+                return { state: st, side: side };
+            }
+
+            function verifyExact(st, side, n, sharedTT) {
+                if (validatePosition(st, side, side)) return null;
+                const res = solveForcedMate(st, side, n, {
                     exactMode: true,
-                    findAllFirstMoves: false,
-                    maxNodes: d <= 3 ? 25000 : 85000,
-                    timeLimitMs: 100,
-                    bottomColor: cand.side
+                    findAllFirstMoves: true,
+                    maxNodes: 250000,
+                    timeLimitMs: 450,
+                    bottomColor: side,
+                    sharedTT: sharedTT || null
                 });
-                if (res.aborted) return { done: false, puzzle: null };
-                if (res.ok && res.solutions.length > 0) {
-                    foundSol = res.solutions[0];
-                    break;
+                if (res.ok && !res.aborted && res.solutions.length > 0) {
+                    return { state: cloneState(st), side: side, n: n, solutions: res.solutions };
                 }
+                return null;
             }
-            if (!foundSol) return { done: false, puzzle: null };
 
-            if (foundSol.mateIn < targetN) {
-                const fbScore = foundSol.mateIn * 20 + countPieces(cand.state);
-                const bestScore = bestFallback ? (bestFallback.n * 20 + countPieces(bestFallback.state)) : -1;
-                if (fbScore > bestScore) {
-                    const verifiedFb = verifyExact(cand.state, cand.side, foundSol.mateIn);
-                    if (verifiedFb) bestFallback = verifiedFb;
+            function step() {
+                if (attempts >= opts.maxAttempts || (Date.now() - startMs) >= opts.maxTotalMs) {
+                    return bestFallback ? { done: true, puzzle: bestFallback } : { done: true, puzzle: null };
                 }
+                attempts++;
+                const cand = buildCandidateState();
+                if (!cand) return { done: false, puzzle: null };
+
+                // Share TT across all iterative deepening depths for the same board/side
+                const sharedTT = new Map();
+                const maxSearch = targetN <= 3 ? targetN + 1 : 8;
+                let foundSol = null;
+                for (let d = 1; d <= maxSearch; d++) {
+                    const res = solveForcedMate(cand.state, cand.side, d, {
+                        exactMode: true,
+                        findAllFirstMoves: false,
+                        maxNodes: d <= 3 ? 25000 : 85000,
+                        timeLimitMs: 100,
+                        bottomColor: cand.side,
+                        sharedTT: sharedTT
+                    });
+                    if (res.aborted) return { done: false, puzzle: null };
+                    if (res.ok && res.solutions.length > 0) {
+                        foundSol = res.solutions[0];
+                        break;
+                    }
+                }
+                if (!foundSol) return { done: false, puzzle: null };
+
+                if (foundSol.mateIn < targetN) {
+                    const fbScore = foundSol.mateIn * 20 + countPieces(cand.state);
+                    const bestScore = bestFallback ? (bestFallback.n * 20 + countPieces(bestFallback.state)) : -1;
+                    if (fbScore > bestScore) {
+                        const verifiedFb = verifyExact(cand.state, cand.side, foundSol.mateIn, sharedTT);
+                        if (verifiedFb) bestFallback = verifiedFb;
+                    }
+                    return { done: false, puzzle: null };
+                }
+
+                const cur = cloneState(cand.state);
+                let node = foundSol.tree;
+                let steps = foundSol.mateIn - targetN;
+                while (steps > 0 && node && node.children && node.children.length > 0) {
+                    applyMove(cur, node.move);
+                    const defNode = node.children[0];
+                    applyMove(cur, defNode.move);
+                    node = defNode.children && defNode.children[0];
+                    steps--;
+                }
+                if (steps !== 0) return { done: false, puzzle: null };
+
+                const verified = verifyExact(cur, cand.side, targetN, sharedTT);
+                if (verified) return { done: true, puzzle: verified };
                 return { done: false, puzzle: null };
             }
 
-            const cur = cloneState(cand.state);
-            let node = foundSol.tree;
-            let steps = foundSol.mateIn - targetN;
-            while (steps > 0 && node && node.children && node.children.length > 0) {
-                applyMove(cur, node.move);
-                const defNode = node.children[0];
-                applyMove(cur, defNode.move);
-                node = defNode.children && defNode.children[0];
-                steps--;
+            return {
+                targetN: targetN,
+                step: step,
+                getFallback: function () { return bestFallback; }
+            };
+        }
+
+        function generateRandomMatePuzzle(options) {
+            const gen = createMatePuzzleGenerator(options);
+            while (true) {
+                const out = gen.step();
+                if (out.done) return out.puzzle;
             }
-            if (steps !== 0) return { done: false, puzzle: null };
-
-            const verified = verifyExact(cur, cand.side, targetN);
-            if (verified) return { done: true, puzzle: verified };
-            return { done: false, puzzle: null };
         }
 
-        return {
-            targetN: targetN,
-            step: step,
-            getFallback: function () { return bestFallback; }
-        };
-    }
+        /**
+         * Pick the strongest defensive move for the machine in Mate mode.
+         * Refutes suboptimal attacker moves if any defense avoids forced mate within `remainingMoves`,
+         * otherwise maximizes resistance distance.
+         */
+        function pickDefensiveMove(state, attackerSide, remainingMoves, defMoves) {
+            if (!defMoves || defMoves.length === 0) return null;
+            if (defMoves.length === 1) return defMoves[0];
 
-    function generateRandomMatePuzzle(options) {
-        const gen = createMatePuzzleGenerator(options);
-        while (true) {
-            const out = gen.step();
-            if (out.done) return out.puzzle;
-        }
-    }
+            const bot = state.fixedBottomColor || state.bottomColor || attackerSide;
+            if (remainingMoves <= 0) {
+                let best = defMoves[0];
+                let bestScore = -Infinity;
+                for (let i = 0; i < defMoves.length; i++) {
+                    const dm = defMoves[i];
+                    const score = (dm.captured ? 10 : 0) + (dm.givesCheck ? 5 : 0);
+                    if (score > bestScore) {
+                        bestScore = score;
+                        best = dm;
+                    }
+                }
+                return best;
+            }
 
-    /**
-     * Pick the strongest defensive move for the machine in Mate mode.
-     * Refutes suboptimal attacker moves if any defense avoids forced mate within `remainingMoves`,
-     * otherwise maximizes resistance distance.
-     */
-    function pickDefensiveMove(state, attackerSide, remainingMoves, defMoves) {
-        if (!defMoves || defMoves.length === 0) return null;
-        if (defMoves.length === 1) return defMoves[0];
-
-        const bot = state.fixedBottomColor || state.bottomColor || attackerSide;
-        if (remainingMoves <= 0) {
-            let best = defMoves[0];
+            const work = cloneState(state);
+            work.bottomColor = bot;
+            const sharedTT = new Map();
+            let bestMove = defMoves[0];
             let bestScore = -Infinity;
+
             for (let i = 0; i < defMoves.length; i++) {
                 const dm = defMoves[i];
-                const score = (dm.captured ? 10 : 0) + (dm.givesCheck ? 5 : 0);
+                // Skip evaluating weaker tie-breakers if we already have an unbeatable refutation
+                const maxPossibleRefutation = 1000 + (dm.captured ? 10 : 0) + (dm.givesCheck ? 5 : 0);
+                if (bestScore >= 1000 && maxPossibleRefutation <= bestScore) continue;
+
+                applyMove(work, dm);
+                const res = solveForcedMate(work, attackerSide, remainingMoves, {
+                    exactMode: false,
+                    findAllFirstMoves: false,
+                    maxNodes: 70000,
+                    timeLimitMs: 120,
+                    bottomColor: bot,
+                    sharedTT: sharedTT
+                });
+                undoMove(work, dm);
+
+                let score;
+                if (!res.aborted && res.ok && res.solutions && res.solutions.length === 0) {
+                    // Refutes forced mate within remainingMoves; prefer captures/checks among refutations.
+                    score = maxPossibleRefutation;
+                } else if (res.ok && res.solutions && res.solutions.length > 0) {
+                    score = res.solutions[0].mateIn;
+                } else if (res.aborted) {
+                    score = remainingMoves + 1;
+                } else {
+                    score = 0;
+                }
+
                 if (score > bestScore) {
                     bestScore = score;
-                    best = dm;
+                    bestMove = dm;
+                    if (bestScore >= 1015) break;
                 }
             }
-            return best;
+            return bestMove;
         }
 
-        let bestMove = defMoves[0];
-        let bestScore = -Infinity;
-        for (let i = 0; i < defMoves.length; i++) {
-            const dm = defMoves[i];
-            applyMove(state, dm);
-            const res = solveForcedMate(state, attackerSide, remainingMoves, {
-                exactMode: false,
-                findAllFirstMoves: false,
-                maxNodes: 70000,
-                timeLimitMs: 120,
-                bottomColor: bot
-            });
-            undoMove(state, dm);
-
-            let score;
-            if (!res.aborted && res.ok && res.solutions.length === 0) {
-                // Refutes forced mate within remainingMoves; prefer captures/checks among refutations.
-                score = 1000 + (dm.captured ? 10 : 0) + (dm.givesCheck ? 5 : 0);
-            } else if (res.aborted) {
-                score = remainingMoves + 1;
-            } else {
-                score = res.solutions[0].mateIn;
+        function createFull8x8() {
+            const rows = 8, cols = 8;
+            const pieces = new Array(rows * cols).fill(null);
+            const backRank = ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'];
+            for (let c = 0; c < cols; c++) {
+                pieces[0 * cols + c] = 'b' + backRank[c];
+                pieces[1 * cols + c] = 'bP';
+                pieces[6 * cols + c] = 'wP';
+                pieces[7 * cols + c] = 'w' + backRank[c];
             }
-
-            if (score > bestScore) {
-                bestScore = score;
-                bestMove = dm;
-            }
+            return createState(rows, cols, pieces, [], 'w', 'w');
         }
-        return bestMove;
-    }
 
-    function createFull8x8() {
-        const rows = 8, cols = 8;
-        const pieces = new Array(rows * cols).fill(null);
-        const backRank = ['R', 'N', 'B', 'Q', 'K', 'B', 'N', 'R'];
-        for (let c = 0; c < cols; c++) {
-            pieces[0 * cols + c] = 'b' + backRank[c];
-            pieces[1 * cols + c] = 'bP';
-            pieces[6 * cols + c] = 'wP';
-            pieces[7 * cols + c] = 'w' + backRank[c];
+        function rgbDistSq(r1, g1, b1, r2, g2, b2) {
+            const dr = r1 - r2;
+            const dg = g1 - g2;
+            const db = b1 - b2;
+            return dr * dr + dg * dg + db * db;
         }
-        return createState(rows, cols, pieces, [], 'w', 'w');
-    }
 
-    function rgbDist(a, b) {
-        const dr = a[0] - b[0];
-        const dg = a[1] - b[1];
-        const db = a[2] - b[2];
-        return Math.sqrt(dr * dr + dg * dg + db * db);
-    }
+        function rgbDist(a, b) {
+            return Math.sqrt(rgbDistSq(a[0], a[1], a[2], b[0], b[1], b[2]));
+        }
 
-    function medianRgb(samples) {
-        if (!samples.length) return [0, 0, 0];
-        const rs = samples.map(function (p) { return p[0]; }).sort(function (a, b) { return a - b; });
-        const gs = samples.map(function (p) { return p[1]; }).sort(function (a, b) { return a - b; });
-        const bs = samples.map(function (p) { return p[2]; }).sort(function (a, b) { return a - b; });
-        const mid = Math.floor(samples.length / 2);
-        return [rs[mid], gs[mid], bs[mid]];
-    }
+        function medianRgb(samples) {
+            if (!samples.length) return [0, 0, 0];
+            const rs = samples.map(function (p) { return p[0]; }).sort(function (a, b) { return a - b; });
+            const gs = samples.map(function (p) { return p[1]; }).sort(function (a, b) { return a - b; });
+            const bs = samples.map(function (p) { return p[2]; }).sort(function (a, b) { return a - b; });
+            const mid = Math.floor(samples.length / 2);
+            return [rs[mid], gs[mid], bs[mid]];
+        }
 
-    function detectOuterBackground(d, w, h) {
-        const margin = Math.max(2, Math.min(8, Math.floor(Math.min(w, h) * 0.02)));
-        const step = Math.max(2, Math.floor(Math.min(w, h) / 160));
-        const samples = [];
-        for (let y = 0; y < h; y += step) {
-            const inTopOrBottom = y < margin || y >= h - margin;
-            for (let x = 0; x < w; x += step) {
-                if (inTopOrBottom || x < margin || x >= w - margin) {
-                    const idx = (y * w + x) * 4;
-                    samples.push([d[idx], d[idx + 1], d[idx + 2]]);
+        function detectOuterBackground(d, w, h) {
+            const margin = Math.max(2, Math.min(8, Math.floor(Math.min(w, h) * 0.02)));
+            const step = Math.max(2, Math.floor(Math.min(w, h) / 160));
+            const samples = [];
+            for (let y = 0; y < h; y += step) {
+                const inTopOrBottom = y < margin || y >= h - margin;
+                for (let x = 0; x < w; x += step) {
+                    if (inTopOrBottom || x < margin || x >= w - margin) {
+                        const idx = (y * w + x) * 4;
+                        samples.push([d[idx], d[idx + 1], d[idx + 2]]);
+                    }
                 }
             }
+            if (samples.length < 12) return { hasOuterBg: false, color: [0, 0, 0] };
+            const bg = medianRgb(samples);
+            const bgR = bg[0], bgG = bg[1], bgB = bg[2];
+            const thrSq = 42 * 42;
+            let matchCount = 0;
+            for (let i = 0; i < samples.length; i++) {
+                const s = samples[i];
+                if (rgbDistSq(s[0], s[1], s[2], bgR, bgG, bgB) <= thrSq) matchCount++;
+            }
+            return {
+                hasOuterBg: (matchCount / samples.length) >= 0.52,
+                color: bg
+            };
         }
-        if (samples.length < 12) return { hasOuterBg: false, color: [0, 0, 0] };
-        const bg = medianRgb(samples);
-        let matchCount = 0;
-        for (let i = 0; i < samples.length; i++) {
-            if (rgbDist(samples[i], bg) <= 42) matchCount++;
-        }
-        return {
-            hasOuterBg: (matchCount / samples.length) >= 0.52,
-            color: bg
-        };
-    }
 
-    function extractPeakClusters(profile, minVal) {
-        const peaks = [];
-        let i = 0;
-        while (i < profile.length) {
-            if (profile[i] >= minVal) {
-                let sumW = 0, sumPos = 0, maxVal = 0;
-                const start = i;
-                while (i < profile.length && profile[i] >= minVal * 0.65) {
-                    const v = profile[i];
-                    sumW += v;
-                    sumPos += i * v;
-                    if (v > maxVal) maxVal = v;
+        function extractPeakClusters(profile, minVal) {
+            const peaks = [];
+            let i = 0;
+            while (i < profile.length) {
+                if (profile[i] >= minVal) {
+                    let sumW = 0, sumPos = 0, maxVal = 0;
+                    const start = i;
+                    while (i < profile.length && profile[i] >= minVal * 0.65) {
+                        const v = profile[i];
+                        sumW += v;
+                        sumPos += i * v;
+                        if (v > maxVal) maxVal = v;
+                        i++;
+                    }
+                    if (maxVal >= minVal && i > start) {
+                        peaks.push({ pos: sumPos / sumW, score: maxVal });
+                    }
+                } else {
                     i++;
                 }
-                if (maxVal >= minVal && i > start) {
-                    peaks.push({ pos: sumPos / sumW, score: maxVal });
+            }
+            return peaks;
+        }
+
+        function findAxisCandidates(profile, spanStart, spanEnd) {
+            const span = spanEnd - spanStart;
+            const minStep = Math.max(16, span / 10.6);
+            const maxStep = Math.max(minStep + 2, span / 1.85);
+            const peaks = extractPeakClusters(profile, 0.16);
+            const stepSet = [];
+
+            function addStepCandidate(s) {
+                if (s < minStep || s > maxStep) return;
+                for (let k = 0; k < stepSet.length; k++) {
+                    if (Math.abs(stepSet[k] - s) < 1.2) return;
                 }
-            } else {
-                i++;
+                stepSet.push(s);
             }
-        }
-        return peaks;
-    }
 
-    function findAxisCandidates(profile, spanStart, spanEnd) {
-        const span = spanEnd - spanStart;
-        const minStep = Math.max(16, span / 10.6);
-        const maxStep = Math.max(minStep + 2, span / 1.85);
-        const peaks = extractPeakClusters(profile, 0.16);
-        const stepSet = [];
-
-        function addStepCandidate(s) {
-            if (s < minStep || s > maxStep) return;
-            for (let k = 0; k < stepSet.length; k++) {
-                if (Math.abs(stepSet[k] - s) < 1.2) return;
-            }
-            stepSet.push(s);
-        }
-
-        for (let i = 0; i < peaks.length; i++) {
-            for (let j = i + 1; j < peaks.length; j++) {
-                const dist = peaks[j].pos - peaks[i].pos;
-                if (dist < minStep) continue;
-                for (let div = 1; div <= 10; div++) {
-                    addStepCandidate(dist / div);
-                }
-            }
-        }
-        for (let count = 2; count <= 10; count++) {
-            addStepCandidate(span / count);
-        }
-
-        function sampleLineScore(pos, tol) {
-            if ((spanStart <= 4 && Math.abs(pos - spanStart) <= tol) ||
-                (spanEnd >= profile.length - 5 && Math.abs(pos - (spanEnd + 1)) <= tol + 1)) {
-                return 0.75;
-            }
-            const lo = Math.max(0, Math.round(pos - tol));
-            const hi = Math.min(profile.length - 1, Math.round(pos + tol));
-            let best = 0;
-            for (let idx = lo; idx <= hi; idx++) {
-                if (profile[idx] > best) best = profile[idx];
-            }
-            return best;
-        }
-
-        const results = [];
-        const seen = new Set();
-
-        for (let sIdx = 0; sIdx < stepSet.length; sIdx++) {
-            const step = stepSet[sIdx];
-            const tol = Math.max(2, Math.min(6, Math.round(step * 0.045)));
-            const anchors = peaks.length ? peaks : [{ pos: spanStart, score: 0.2 }];
-
-            for (let aIdx = 0; aIdx < anchors.length; aIdx++) {
-                const anchorPos = anchors[aIdx].pos;
-                const offset = ((anchorPos % step) + step) % step;
-                const lines = [];
-                for (let pos = offset - step; pos <= profile.length + tol; pos += step) {
-                    if (pos < spanStart - step * 0.35 || pos > spanEnd + 1 + step * 0.35) continue;
-                    lines.push({ pos: pos, score: sampleLineScore(pos, tol) });
-                }
-                if (lines.length < 3) continue;
-
-                // Evaluate every contiguous sub-run of 2..10 cells.
-                for (let a = 0; a < lines.length - 2; a++) {
-                    for (let count = 2; count <= 10 && a + count < lines.length; count++) {
-                        const b = a + count;
-                        let interiorSum = 0;
-                        let strongInterior = 0;
-                        let valid = true;
-                        for (let k = a + 1; k < b; k++) {
-                            if (lines[k].score < 0.26) { valid = false; break; }
-                            interiorSum += lines[k].score;
-                            if (lines[k].score >= 0.45) strongInterior++;
-                        }
-                        if (!valid) continue;
-
-                        const outerScore = (lines[a].score + lines[b].score) * 0.5;
-                        if (lines[a].score < 0.14 && lines[b].score < 0.14) continue;
-                        const spanCov = (lines[b].pos - lines[a].pos) / Math.max(1, span);
-                        if (spanCov < 0.48) continue;
-
-                        const key = count + ':' + Math.round(lines[a].pos / 3) + ':' + Math.round(step / 2);
-                        if (seen.has(key)) continue;
-                        seen.add(key);
-
-                        const avgInterior = interiorSum / (count - 1);
-                        const score = avgInterior * 2.2 + outerScore * 1.1 + strongInterior * 0.25 + spanCov * 0.8;
-                        results.push({
-                            start: lines[a].pos,
-                            step: step,
-                            count: count,
-                            score: score
-                        });
+            for (let i = 0; i < peaks.length; i++) {
+                for (let j = i + 1; j < peaks.length; j++) {
+                    const dist = peaks[j].pos - peaks[i].pos;
+                    if (dist < minStep) continue;
+                    for (let div = 1; div <= 10; div++) {
+                        addStepCandidate(dist / div);
                     }
                 }
             }
-        }
-
-        results.sort(function (a, b) { return b.score - a.score; });
-        return results.slice(0, 24);
-    }
-
-    function sampleCellCorners(d, w, h, x0, y0, cw, ch, r, c) {
-        const cx0 = x0 + c * cw;
-        const cy0 = y0 + r * ch;
-        const pts = [];
-        const fracs = [0.09, 0.14, 0.86, 0.91];
-        for (let iy = 0; iy < fracs.length; iy++) {
-            for (let ix = 0; ix < fracs.length; ix++) {
-                // Use only the 4 corner bands (skip center/mid-edges where pieces or shadows may sit).
-                if ((ix === 1 || ix === 2) && (iy === 1 || iy === 2)) continue;
-                const px = Math.max(0, Math.min(w - 1, Math.round(cx0 + fracs[ix] * cw)));
-                const py = Math.max(0, Math.min(h - 1, Math.round(cy0 + fracs[iy] * ch)));
-                const idx = (py * w + px) * 4;
-                pts.push([d[idx], d[idx + 1], d[idx + 2]]);
+            for (let count = 2; count <= 10; count++) {
+                addStepCandidate(span / count);
             }
+
+            function sampleLineScore(pos, tol) {
+                if ((spanStart <= 4 && Math.abs(pos - spanStart) <= tol) ||
+                    (spanEnd >= profile.length - 5 && Math.abs(pos - (spanEnd + 1)) <= tol + 1)) {
+                    return 0.75;
+                }
+                const lo = Math.max(0, Math.round(pos - tol));
+                const hi = Math.min(profile.length - 1, Math.round(pos + tol));
+                let best = 0;
+                for (let idx = lo; idx <= hi; idx++) {
+                    if (profile[idx] > best) best = profile[idx];
+                }
+                return best;
+            }
+
+            const results = [];
+            const seen = new Set();
+
+            for (let sIdx = 0; sIdx < stepSet.length; sIdx++) {
+                const step = stepSet[sIdx];
+                const tol = Math.max(2, Math.min(6, Math.round(step * 0.045)));
+                const anchors = peaks.length ? peaks : [{ pos: spanStart, score: 0.2 }];
+
+                for (let aIdx = 0; aIdx < anchors.length; aIdx++) {
+                    const anchorPos = anchors[aIdx].pos;
+                    const offset = ((anchorPos % step) + step) % step;
+                    const lines = [];
+                    for (let pos = offset - step; pos <= profile.length + tol; pos += step) {
+                        if (pos < spanStart - step * 0.35 || pos > spanEnd + 1 + step * 0.35) continue;
+                        lines.push({ pos: pos, score: sampleLineScore(pos, tol) });
+                    }
+                    if (lines.length < 3) continue;
+
+                    // Evaluate every contiguous sub-run of 2..10 cells.
+                    for (let a = 0; a < lines.length - 2; a++) {
+                        for (let count = 2; count <= 10 && a + count < lines.length; count++) {
+                            const b = a + count;
+                            let interiorSum = 0;
+                            let strongInterior = 0;
+                            let valid = true;
+                            for (let k = a + 1; k < b; k++) {
+                                if (lines[k].score < 0.26) { valid = false; break; }
+                                interiorSum += lines[k].score;
+                                if (lines[k].score >= 0.45) strongInterior++;
+                            }
+                            if (!valid) continue;
+
+                            const outerScore = (lines[a].score + lines[b].score) * 0.5;
+                            if (lines[a].score < 0.14 && lines[b].score < 0.14) continue;
+                            const spanCov = (lines[b].pos - lines[a].pos) / Math.max(1, span);
+                            if (spanCov < 0.48) continue;
+
+                            const key = count + ':' + Math.round(lines[a].pos / 3) + ':' + Math.round(step / 2);
+                            if (seen.has(key)) continue;
+                            seen.add(key);
+
+                            const avgInterior = interiorSum / (count - 1);
+                            const score = avgInterior * 2.2 + outerScore * 1.1 + strongInterior * 0.25 + spanCov * 0.8;
+                            results.push({
+                                start: lines[a].pos,
+                                step: step,
+                                count: count,
+                                score: score
+                            });
+                        }
+                    }
+                }
+            }
+
+            results.sort(function (a, b) { return b.score - a.score; });
+            return results.slice(0, 24);
         }
-        return medianRgb(pts);
-    }
 
-    /**
-     * Detect chessboard grid dimensions (rows x cols) and blocked/cut-out cells from an ImageData.
-     * Ignores all pieces on the board so the player can place pieces manually.
-     */
-    function recognizeChessBoardFromImageData(imageData) {
-        const w = imageData.width;
-        const h = imageData.height;
-        const d = imageData.data;
-        if (!w || !h || w < 40 || h < 40) {
-            throw new Error('Kích thước hình quá nhỏ để nhận diện bàn cờ.');
+        function sampleCellCorners(d, w, h, x0, y0, cw, ch, r, c) {
+            const cx0 = x0 + c * cw;
+            const cy0 = y0 + r * ch;
+            const pts = [];
+            const fracs = [0.09, 0.14, 0.86, 0.91];
+            for (let iy = 0; iy < fracs.length; iy++) {
+                for (let ix = 0; ix < fracs.length; ix++) {
+                    // Use only the 4 corner bands (skip center/mid-edges where pieces or shadows may sit).
+                    if ((ix === 1 || ix === 2) && (iy === 1 || iy === 2)) continue;
+                    const px = Math.max(0, Math.min(w - 1, Math.round(cx0 + fracs[ix] * cw)));
+                    const py = Math.max(0, Math.min(h - 1, Math.round(cy0 + fracs[iy] * ch)));
+                    const idx = (py * w + px) * 4;
+                    pts.push([d[idx], d[idx + 1], d[idx + 2]]);
+                }
+            }
+            return medianRgb(pts);
         }
 
-        const bgInfo = detectOuterBackground(d, w, h);
-        const bgColor = bgInfo.color;
-        const hasOuterBg = bgInfo.hasOuterBg;
+        /**
+         * Detect chessboard grid dimensions (rows x cols) and blocked/cut-out cells from an ImageData.
+         * Ignores all pieces on the board so the player can place pieces manually.
+         */
+        function recognizeChessBoardFromImageData(imageData) {
+            const w = imageData.width;
+            const h = imageData.height;
+            const d = imageData.data;
+            if (!w || !h || w < 40 || h < 40) {
+                throw new Error('Kích thước hình quá nhỏ để nhận diện bàn cờ.');
+            }
 
-        let xSpan0 = 0, xSpan1 = w - 1;
-        let ySpan0 = 0, ySpan1 = h - 1;
+            const bgInfo = detectOuterBackground(d, w, h);
+            const bgColor = bgInfo.color;
+            const bgR = bgColor[0], bgG = bgColor[1], bgB = bgColor[2];
+            const hasOuterBg = bgInfo.hasOuterBg;
 
-        if (hasOuterBg) {
-            const rowNonBg = new Int32Array(h);
-            const colNonBg = new Int32Array(w);
-            for (let y = 0; y < h; y++) {
+            let xSpan0 = 0, xSpan1 = w - 1;
+            let ySpan0 = 0, ySpan1 = h - 1;
+
+            if (hasOuterBg) {
+                const rowNonBg = new Int32Array(h);
+                const colNonBg = new Int32Array(w);
+                const thrSq = 1600; // 40 * 40
+                for (let y = 0; y < h; y++) {
+                    let idx = y * w * 4;
+                    for (let x = 0; x < w; x++, idx += 4) {
+                        const dr = d[idx] - bgR;
+                        const dg = d[idx + 1] - bgG;
+                        const db = d[idx + 2] - bgB;
+                        if (dr * dr + dg * dg + db * db > thrSq) {
+                            rowNonBg[y]++;
+                            colNonBg[x]++;
+                        }
+                    }
+                }
+                const minRowHits = Math.max(10, Math.round(w * 0.08));
+                const minColHits = Math.max(10, Math.round(h * 0.08));
+                let fy = -1, ly = -1, fx = -1, lx = -1;
+                for (let y = 0; y < h; y++) {
+                    if (rowNonBg[y] >= minRowHits) {
+                        if (fy < 0) fy = y;
+                        ly = y;
+                    }
+                }
                 for (let x = 0; x < w; x++) {
-                    const idx = (y * w + x) * 4;
-                    const dist = rgbDist([d[idx], d[idx + 1], d[idx + 2]], bgColor);
-                    if (dist > 40) {
-                        rowNonBg[y]++;
-                        colNonBg[x]++;
+                    if (colNonBg[x] >= minColHits) {
+                        if (fx < 0) fx = x;
+                        lx = x;
+                    }
+                }
+                if (fx >= 0 && lx > fx + 30 && fy >= 0 && ly > fy + 30) {
+                    xSpan0 = fx;
+                    xSpan1 = lx;
+                    ySpan0 = fy;
+                    ySpan1 = ly;
+                }
+            }
+
+            const spanW = Math.max(1, xSpan1 - xSpan0 + 1);
+            const spanH = Math.max(1, ySpan1 - ySpan0 + 1);
+            const edgeX = new Float32Array(w);
+            const edgeY = new Float32Array(h);
+            const rowBytes = w * 4;
+
+            function maxChanDiff(idxA, idxB) {
+                const dr = Math.abs(d[idxA] - d[idxB]);
+                const dg = Math.abs(d[idxA + 1] - d[idxB + 1]);
+                const db = Math.abs(d[idxA + 2] - d[idxB + 2]);
+                return dr > dg ? (dr > db ? dr : db) : (dg > db ? dg : db);
+            }
+
+            // Single cache-friendly row-major pass for both edgeX and edgeY
+            const xEdgeStart = Math.max(1, xSpan0);
+            const xEdgeEnd = Math.min(w - 1, xSpan1);
+            const yEdgeStart = Math.max(1, ySpan0);
+            const yEdgeEnd = Math.min(h - 1, ySpan1);
+            for (let y = ySpan0; y <= ySpan1; y++) {
+                const canEdgeY = y >= yEdgeStart && y < yEdgeEnd;
+                let idx = (y * w + xSpan0) * 4;
+                for (let x = xSpan0; x <= xSpan1; x++, idx += 4) {
+                    if (x >= xEdgeStart && x < xEdgeEnd) {
+                        const dx1 = maxChanDiff(idx, idx - 4);
+                        const dx2 = maxChanDiff(idx + 4, idx - 4);
+                        if (dx1 > 12 || dx2 > 12) edgeX[x]++;
+                    }
+                    if (canEdgeY) {
+                        const dy1 = maxChanDiff(idx, idx - rowBytes);
+                        const dy2 = maxChanDiff(idx + rowBytes, idx - rowBytes);
+                        if (dy1 > 12 || dy2 > 12) edgeY[y]++;
                     }
                 }
             }
-            const minRowHits = Math.max(10, Math.round(w * 0.08));
-            const minColHits = Math.max(10, Math.round(h * 0.08));
-            let fy = -1, ly = -1, fx = -1, lx = -1;
-            for (let y = 0; y < h; y++) {
-                if (rowNonBg[y] >= minRowHits) {
-                    if (fy < 0) fy = y;
-                    ly = y;
+
+            for (let x = 0; x < w; x++) edgeX[x] /= spanH;
+            for (let y = 0; y < h; y++) edgeY[y] /= spanW;
+
+            const xCands = findAxisCandidates(edgeX, xSpan0, xSpan1);
+            const yCands = findAxisCandidates(edgeY, ySpan0, ySpan1);
+
+            let bestPair = null;
+            let bestPairScore = -Infinity;
+            for (let i = 0; i < xCands.length; i++) {
+                for (let j = 0; j < yCands.length; j++) {
+                    const xc = xCands[i];
+                    const yc = yCands[j];
+                    const ratio = xc.step / yc.step;
+                    if (ratio < 0.72 || ratio > 1.38) continue;
+                    const squarePenalty = Math.abs(1 - ratio) * 1.4;
+                    const score = xc.score + yc.score - squarePenalty;
+                    if (score > bestPairScore) {
+                        bestPairScore = score;
+                        bestPair = { x: xc, y: yc };
+                    }
                 }
             }
-            for (let x = 0; x < w; x++) {
-                if (colNonBg[x] >= minColHits) {
-                    if (fx < 0) fx = x;
-                    lx = x;
-                }
+
+            if (!bestPair) {
+                throw new Error('Không nhận diện được lưới bàn cờ từ hình ảnh.');
             }
-            if (fx >= 0 && lx > fx + 30 && fy >= 0 && ly > fy + 30) {
-                xSpan0 = fx;
-                xSpan1 = lx;
-                ySpan0 = fy;
-                ySpan1 = ly;
-            }
-        }
 
-        const spanW = Math.max(1, xSpan1 - xSpan0 + 1);
-        const spanH = Math.max(1, ySpan1 - ySpan0 + 1);
-        const edgeX = new Float32Array(w);
-        const edgeY = new Float32Array(h);
+            let x0 = bestPair.x.start;
+            let cw = bestPair.x.step;
+            let cols = bestPair.x.count;
+            let y0 = bestPair.y.start;
+            let ch = bestPair.y.step;
+            let rows = bestPair.y.count;
 
-        function maxChanDiff(idxA, idxB) {
-            const dr = Math.abs(d[idxA] - d[idxB]);
-            const dg = Math.abs(d[idxA + 1] - d[idxB + 1]);
-            const db = Math.abs(d[idxA + 2] - d[idxB + 2]);
-            return Math.max(dr, dg, db);
-        }
-
-        for (let y = ySpan0; y <= ySpan1; y++) {
-            for (let x = Math.max(1, xSpan0); x < Math.min(w - 1, xSpan1); x++) {
-                const idx = (y * w + x) * 4;
-                const diff = Math.max(
-                    maxChanDiff(idx, idx - 4),
-                    maxChanDiff(idx + 4, idx - 4)
-                );
-                if (diff > 12) edgeX[x]++;
-            }
-        }
-        for (let x = xSpan0; x <= xSpan1; x++) {
-            for (let y = Math.max(1, ySpan0); y < Math.min(h - 1, ySpan1); y++) {
-                const idx = (y * w + x) * 4;
-                const rowBytes = w * 4;
-                const diff = Math.max(
-                    maxChanDiff(idx, idx - rowBytes),
-                    maxChanDiff(idx + rowBytes, idx - rowBytes)
-                );
-                if (diff > 12) edgeY[y]++;
-            }
-        }
-
-        for (let x = 0; x < w; x++) edgeX[x] /= spanH;
-        for (let y = 0; y < h; y++) edgeY[y] /= spanW;
-
-        const xCands = findAxisCandidates(edgeX, xSpan0, xSpan1);
-        const yCands = findAxisCandidates(edgeY, ySpan0, ySpan1);
-
-        let bestPair = null;
-        let bestPairScore = -Infinity;
-        for (let i = 0; i < xCands.length; i++) {
-            for (let j = 0; j < yCands.length; j++) {
-                const xc = xCands[i];
-                const yc = yCands[j];
-                const ratio = xc.step / yc.step;
-                if (ratio < 0.72 || ratio > 1.38) continue;
-                const squarePenalty = Math.abs(1 - ratio) * 1.4;
-                const score = xc.score + yc.score - squarePenalty;
-                if (score > bestPairScore) {
-                    bestPairScore = score;
-                    bestPair = { x: xc, y: yc };
-                }
-            }
-        }
-
-        if (!bestPair) {
-            throw new Error('Không nhận diện được lưới bàn cờ từ hình ảnh.');
-        }
-
-        let x0 = bestPair.x.start;
-        let cw = bestPair.x.step;
-        let cols = bestPair.x.count;
-        let y0 = bestPair.y.start;
-        let ch = bestPair.y.step;
-        let rows = bestPair.y.count;
-
-        // Expand one strip outward only if a candidate outer cell has clear non-bg board corners.
-        if (hasOuterBg) {
-            function stripHasBoardCell(nx0, ny0, nRows, nCols, checkRow, checkCol) {
-                for (let r = 0; r < nRows; r++) {
-                    if (checkRow !== null && r !== checkRow) continue;
-                    for (let c = 0; c < nCols; c++) {
-                        if (checkCol !== null && c !== checkCol) continue;
-                        const cx0 = nx0 + c * cw;
-                        const cy0 = ny0 + r * ch;
-                        if (cx0 + cw * 0.5 < 0 || cx0 + cw * 0.5 >= w || cy0 + ch * 0.5 < 0 || cy0 + ch * 0.5 >= h) continue;
-                        // Check all 4 outer corner quadrants separately; a real board square has board color in >= 3 corners.
-                        let nonBgCorners = 0;
-                        const cornerPts = [[0.10, 0.10], [0.90, 0.10], [0.10, 0.90], [0.90, 0.90]];
-                        for (let k = 0; k < cornerPts.length; k++) {
-                            const px = Math.max(0, Math.min(w - 1, Math.round(cx0 + cornerPts[k][0] * cw)));
-                            const py = Math.max(0, Math.min(h - 1, Math.round(cy0 + cornerPts[k][1] * ch)));
-                            const idx = (py * w + px) * 4;
-                            if (rgbDist([d[idx], d[idx + 1], d[idx + 2]], bgColor) > 48) nonBgCorners++;
+            // Expand one strip outward only if a candidate outer cell has clear non-bg board corners.
+            if (hasOuterBg) {
+                const bgThrSq = 48 * 48;
+                function stripHasBoardCell(nx0, ny0, nRows, nCols, checkRow, checkCol) {
+                    const cornerPts = [[0.10, 0.10], [0.90, 0.10], [0.10, 0.90], [0.90, 0.90]];
+                    for (let r = 0; r < nRows; r++) {
+                        if (checkRow !== null && r !== checkRow) continue;
+                        for (let c = 0; c < nCols; c++) {
+                            if (checkCol !== null && c !== checkCol) continue;
+                            const cx0 = nx0 + c * cw;
+                            const cy0 = ny0 + r * ch;
+                            if (cx0 + cw * 0.5 < 0 || cx0 + cw * 0.5 >= w || cy0 + ch * 0.5 < 0 || cy0 + ch * 0.5 >= h) continue;
+                            let nonBgCorners = 0;
+                            for (let k = 0; k < 4; k++) {
+                                const px = Math.max(0, Math.min(w - 1, Math.round(cx0 + cornerPts[k][0] * cw)));
+                                const py = Math.max(0, Math.min(h - 1, Math.round(cy0 + cornerPts[k][1] * ch)));
+                                const idx = (py * w + px) * 4;
+                                if (rgbDistSq(d[idx], d[idx + 1], d[idx + 2], bgR, bgG, bgB) > bgThrSq) nonBgCorners++;
+                            }
+                            if (nonBgCorners >= 3) return true;
                         }
-                        if (nonBgCorners >= 3) return true;
                     }
+                    return false;
+                }
+                if (cols < 10 && x0 - cw >= -cw * 0.15 && stripHasBoardCell(x0 - cw, y0, rows, 1, null, 0)) {
+                    x0 -= cw;
+                    cols++;
+                }
+                if (cols < 10 && x0 + (cols + 1) * cw <= w + cw * 0.15 && stripHasBoardCell(x0, y0, rows, cols + 1, null, cols)) {
+                    cols++;
+                }
+                if (rows < 10 && y0 - ch >= -ch * 0.15 && stripHasBoardCell(x0, y0 - ch, 1, cols, 0, null)) {
+                    y0 -= ch;
+                    rows++;
+                }
+                if (rows < 10 && y0 + (rows + 1) * ch <= h + ch * 0.15 && stripHasBoardCell(x0, y0, rows + 1, cols, rows, null)) {
+                    rows++;
+                }
+            }
+
+            const cellColors = new Array(rows * cols);
+            const evenSamples = [];
+            const oddSamples = [];
+
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const idx = r * cols + c;
+                    const colRgb = sampleCellCorners(d, w, h, x0, y0, cw, ch, r, c);
+                    cellColors[idx] = colRgb;
+                    if (!(hasOuterBg && rgbDist(colRgb, bgColor) < 46)) {
+                        if ((r + c) % 2 === 0) evenSamples.push(colRgb);
+                        else oddSamples.push(colRgb);
+                    }
+                }
+            }
+
+            if (evenSamples.length === 0 && oddSamples.length === 0) {
+                throw new Error('Không tìm thấy ô bàn cờ hợp lệ trong hình.');
+            }
+
+            const evenBase = evenSamples.length ? medianRgb(evenSamples) : medianRgb(oddSamples);
+            const oddBase = oddSamples.length ? medianRgb(oddSamples) : evenBase;
+
+            let blocked = new Uint8Array(rows * cols);
+            let validCount = 0;
+            for (let r = 0; r < rows; r++) {
+                for (let c = 0; c < cols; c++) {
+                    const idx = r * cols + c;
+                    const colRgb = cellColors[idx];
+                    const expected = ((r + c) % 2 === 0) ? evenBase : oddBase;
+                    const dExpected = rgbDist(colRgb, expected);
+                    const dBg = hasOuterBg ? rgbDist(colRgb, bgColor) : Infinity;
+
+                    if ((hasOuterBg && dBg < 48 && dExpected > 40) || dExpected > 55) {
+                        blocked[idx] = 1;
+                    } else {
+                        blocked[idx] = 0;
+                        validCount++;
+                    }
+                }
+            }
+
+            // Trim completely-blocked outer rows/cols (e.g. accidental UI/bevel band outside board).
+            let rMin = 0, rMax = rows - 1, cMin = 0, cMax = cols - 1;
+            function rowHasValid(r) {
+                for (let c = cMin; c <= cMax; c++) {
+                    if (!blocked[r * cols + c]) return true;
                 }
                 return false;
             }
-            if (cols < 10 && x0 - cw >= -cw * 0.15 && stripHasBoardCell(x0 - cw, y0, rows, 1, null, 0)) {
-                x0 -= cw;
-                cols++;
-            }
-            if (cols < 10 && x0 + (cols + 1) * cw <= w + cw * 0.15 && stripHasBoardCell(x0, y0, rows, cols + 1, null, cols)) {
-                cols++;
-            }
-            if (rows < 10 && y0 - ch >= -ch * 0.15 && stripHasBoardCell(x0, y0 - ch, 1, cols, 0, null)) {
-                y0 -= ch;
-                rows++;
-            }
-            if (rows < 10 && y0 + (rows + 1) * ch <= h + ch * 0.15 && stripHasBoardCell(x0, y0, rows + 1, cols, rows, null)) {
-                rows++;
-            }
-        }
-
-        const cellColors = new Array(rows * cols);
-        const evenSamples = [];
-        const oddSamples = [];
-
-        for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < cols; c++) {
-                const idx = r * cols + c;
-                const colRgb = sampleCellCorners(d, w, h, x0, y0, cw, ch, r, c);
-                cellColors[idx] = colRgb;
-                if (!(hasOuterBg && rgbDist(colRgb, bgColor) < 46)) {
-                    if ((r + c) % 2 === 0) evenSamples.push(colRgb);
-                    else oddSamples.push(colRgb);
+            function colHasValid(c) {
+                for (let r = rMin; r <= rMax; r++) {
+                    if (!blocked[r * cols + c]) return true;
                 }
+                return false;
             }
-        }
+            while (rMax - rMin + 1 > 2 && !rowHasValid(rMin)) rMin++;
+            while (rMax - rMin + 1 > 2 && !rowHasValid(rMax)) rMax--;
+            while (cMax - cMin + 1 > 2 && !colHasValid(cMin)) cMin++;
+            while (cMax - cMin + 1 > 2 && !colHasValid(cMax)) cMax--;
 
-        if (evenSamples.length === 0 && oddSamples.length === 0) {
-            throw new Error('Không tìm thấy ô bàn cờ hợp lệ trong hình.');
-        }
-
-        const evenBase = evenSamples.length ? medianRgb(evenSamples) : medianRgb(oddSamples);
-        const oddBase = oddSamples.length ? medianRgb(oddSamples) : evenBase;
-
-        let blocked = new Uint8Array(rows * cols);
-        let validCount = 0;
-        for (let r = 0; r < rows; r++) {
-            for (let c = 0; c < cols; c++) {
-                const idx = r * cols + c;
-                const colRgb = cellColors[idx];
-                const expected = ((r + c) % 2 === 0) ? evenBase : oddBase;
-                const dExpected = rgbDist(colRgb, expected);
-                const dBg = hasOuterBg ? rgbDist(colRgb, bgColor) : Infinity;
-
-                if ((hasOuterBg && dBg < 48 && dExpected > 40) || dExpected > 55) {
-                    blocked[idx] = 1;
-                } else {
-                    blocked[idx] = 0;
-                    validCount++;
+            if (rMin > 0 || rMax < rows - 1 || cMin > 0 || cMax < cols - 1) {
+                const newRows = rMax - rMin + 1;
+                const newCols = cMax - cMin + 1;
+                const trimmed = new Uint8Array(newRows * newCols);
+                for (let r = 0; r < newRows; r++) {
+                    for (let c = 0; c < newCols; c++) {
+                        trimmed[r * newCols + c] = blocked[(rMin + r) * cols + (cMin + c)];
+                    }
                 }
+                rows = newRows;
+                cols = newCols;
+                blocked = trimmed;
             }
-        }
 
-        // Trim completely-blocked outer rows/cols (e.g. accidental UI/bevel band outside board).
-        let rMin = 0, rMax = rows - 1, cMin = 0, cMax = cols - 1;
-        function rowHasValid(r) {
-            for (let c = cMin; c <= cMax; c++) {
-                if (!blocked[r * cols + c]) return true;
+            if (validCount < 2 || rows < 2 || cols < 2) {
+                throw new Error('Không nhận diện được các ô hợp lệ trên bàn cờ.');
             }
-            return false;
-        }
-        function colHasValid(c) {
-            for (let r = rMin; r <= rMax; r++) {
-                if (!blocked[r * cols + c]) return true;
-            }
-            return false;
-        }
-        while (rMax - rMin + 1 > 2 && !rowHasValid(rMin)) rMin++;
-        while (rMax - rMin + 1 > 2 && !rowHasValid(rMax)) rMax--;
-        while (cMax - cMin + 1 > 2 && !colHasValid(cMin)) cMin++;
-        while (cMax - cMin + 1 > 2 && !colHasValid(cMax)) cMax--;
 
-        if (rMin > 0 || rMax < rows - 1 || cMin > 0 || cMax < cols - 1) {
-            const newRows = rMax - rMin + 1;
-            const newCols = cMax - cMin + 1;
-            const trimmed = new Uint8Array(newRows * newCols);
-            for (let r = 0; r < newRows; r++) {
-                for (let c = 0; c < newCols; c++) {
-                    trimmed[r * newCols + c] = blocked[(rMin + r) * cols + (cMin + c)];
-                }
-            }
-            rows = newRows;
-            cols = newCols;
-            blocked = trimmed;
-        }
-
-        if (validCount < 2 || rows < 2 || cols < 2) {
-            throw new Error('Không nhận diện được các ô hợp lệ trên bàn cờ.');
+            return {
+                rows: rows,
+                cols: cols,
+                blocked: blocked
+            };
         }
 
         return {
-            rows: rows,
-            cols: cols,
-            blocked: blocked
+            PIECE_META: PIECE_META,
+            oppColor: oppColor,
+            createState: createState,
+            cloneState: cloneState,
+            coordName: coordName,
+            isSquareAttacked: isSquareAttacked,
+            isInCheck: isInCheck,
+            validatePosition: validatePosition,
+            generateLegalMoves: generateLegalMoves,
+            applyMove: applyMove,
+            undoMove: undoMove,
+            formatMove: formatMove,
+            solveForcedMate: solveForcedMate,
+            createMatePuzzleGenerator: createMatePuzzleGenerator,
+            generateRandomMatePuzzle: generateRandomMatePuzzle,
+            pickDefensiveMove: pickDefensiveMove,
+            createFull8x8: createFull8x8,
+            recognizeChessBoardFromImageData: recognizeChessBoardFromImageData
         };
     }
 
-    const ChessEngine = {
-        PIECE_META: PIECE_META,
-        createState: createState,
-        cloneState: cloneState,
-        coordName: coordName,
-        isSquareAttacked: isSquareAttacked,
-        isInCheck: isInCheck,
-        validatePosition: validatePosition,
-        generateLegalMoves: generateLegalMoves,
-        applyMove: applyMove,
-        undoMove: undoMove,
-        formatMove: formatMove,
-        solveForcedMate: solveForcedMate,
-        createMatePuzzleGenerator: createMatePuzzleGenerator,
-        generateRandomMatePuzzle: generateRandomMatePuzzle,
-        pickDefensiveMove: pickDefensiveMove,
-        createFull8x8: createFull8x8,
-        recognizeChessBoardFromImageData: recognizeChessBoardFromImageData
-    };
+    const ChessEngine = createChessEngineModule();
+    const PIECE_META = ChessEngine.PIECE_META;
+    const oppColor = ChessEngine.oppColor;
+    const createState = ChessEngine.createState;
+    const cloneState = ChessEngine.cloneState;
+    const coordName = ChessEngine.coordName;
+    const isInCheck = ChessEngine.isInCheck;
+    const generateLegalMoves = ChessEngine.generateLegalMoves;
+    const applyMove = ChessEngine.applyMove;
+    const solveForcedMate = ChessEngine.solveForcedMate;
+    const createMatePuzzleGenerator = ChessEngine.createMatePuzzleGenerator;
+    const pickDefensiveMove = ChessEngine.pickDefensiveMove;
+    const createFull8x8 = ChessEngine.createFull8x8;
+    const recognizeChessBoardFromImageData = ChessEngine.recognizeChessBoardFromImageData;
 
     if (typeof module !== 'undefined' && module.exports) {
         module.exports = ChessEngine;
@@ -1255,8 +1494,115 @@
         window.ChessEngine = ChessEngine;
     }
 
-    /* ---------- Browser UI Mounting ---------- */
+    /* =========================================================================
+       2. BROWSER UI MOUNTING & BLOB WEB WORKER BRIDGE
+       ========================================================================= */
     if (typeof document === 'undefined') return;
+
+    function createChessWorkerClient() {
+        let worker = null;
+        let workerUrl = null;
+        let workerDisabled = false;
+        let nextReqId = 1;
+        let activeReq = null;
+
+        function ensureWorker() {
+            if (workerDisabled || typeof Worker === 'undefined' || typeof Blob === 'undefined' || typeof URL === 'undefined') {
+                return null;
+            }
+            if (worker) return worker;
+            try {
+                const workerBody = [
+                    'const Engine = (' + createChessEngineModule.toString() + ')();',
+                    'self.onmessage = function (ev) {',
+                    '  const msg = ev.data || {};',
+                    '  try {',
+                    '    if (msg.type === "solve") {',
+                    '      const res = Engine.solveForcedMate(msg.state, msg.side, msg.maxMoves, msg.opts);',
+                    '      self.postMessage({ id: msg.id, ok: true, result: res });',
+                    '    } else if (msg.type === "generateMate") {',
+                    '      const puzzle = Engine.generateRandomMatePuzzle(msg.opts);',
+                    '      self.postMessage({ id: msg.id, ok: true, result: puzzle });',
+                    '    } else if (msg.type === "pickDefense") {',
+                    '      const reply = Engine.pickDefensiveMove(msg.state, msg.attackerSide, msg.remaining, msg.defMoves);',
+                    '      self.postMessage({ id: msg.id, ok: true, result: reply });',
+                    '    }',
+                    '  } catch (err) {',
+                    '    self.postMessage({ id: msg.id, ok: false, error: err && err.message ? err.message : String(err) });',
+                    '  }',
+                    '};'
+                ].join('\n');
+                const blob = new Blob([workerBody], { type: 'application/javascript' });
+                workerUrl = URL.createObjectURL(blob);
+                worker = new Worker(workerUrl);
+                worker.onmessage = function (ev) {
+                    const data = ev.data || {};
+                    if (!activeReq || data.id !== activeReq.id) return;
+                    const req = activeReq;
+                    activeReq = null;
+                    if (data.ok) req.resolve(data.result);
+                    else req.reject(new Error(data.error || 'Worker error'));
+                };
+                worker.onerror = function () {
+                    workerDisabled = true;
+                    terminateWorker();
+                    if (activeReq) {
+                        const req = activeReq;
+                        activeReq = null;
+                        req.fallback();
+                    }
+                };
+                return worker;
+            } catch (_) {
+                workerDisabled = true;
+                return null;
+            }
+        }
+
+        function terminateWorker() {
+            if (worker) {
+                try { worker.terminate(); } catch (_) {}
+                worker = null;
+            }
+            if (workerUrl) {
+                try { URL.revokeObjectURL(workerUrl); } catch (_) {}
+                workerUrl = null;
+            }
+        }
+
+        function cancelActive() {
+            if (activeReq) {
+                activeReq = null;
+                terminateWorker();
+            }
+        }
+
+        function runTask(payload, fallbackFn) {
+            cancelActive();
+            const w = ensureWorker();
+            if (!w) {
+                return new Promise(function (resolve) {
+                    setTimeout(function () { resolve(fallbackFn()); }, 15);
+                });
+            }
+            const id = nextReqId++;
+            return new Promise(function (resolve, reject) {
+                activeReq = {
+                    id: id,
+                    resolve: resolve,
+                    reject: reject,
+                    fallback: function () { resolve(fallbackFn()); }
+                };
+                payload.id = id;
+                w.postMessage(payload);
+            });
+        }
+
+        return {
+            runTask: runTask,
+            cancelActive: cancelActive
+        };
+    }
 
     function loadChessImageData(file) {
         const MAX_SIDE = 900;
@@ -1314,6 +1660,8 @@
         const stepNextBtn = document.getElementById('chess-step-next');
         const stepLastBtn = document.getElementById('chess-step-last');
 
+        const workerClient = createChessWorkerClient();
+
         const MAX_HISTORY = 100;
         const initRows = Math.max(2, Math.min(10, parseInt(rowsInput.value, 10) || 6));
         const initCols = Math.max(2, Math.min(10, parseInt(colsInput.value, 10) || 5));
@@ -1346,6 +1694,33 @@
         let selectedMateSquare = null;
         let suppressNextClick = false;
         let activeDragCleanup = null;
+        let taskGeneration = 0;
+
+        // Cached static control lists
+        const turnRadios = Array.from(panel.querySelectorAll('input[name="chess-turn"]'));
+        let cachedToolBtns = [];
+
+        // Cached board DOM for in-place diffing (preserves focus & scrollLeft)
+        let boardDom = {
+            rows: 0,
+            cols: 0,
+            gridEl: null,
+            squares: [],
+            pieceSpans: []
+        };
+
+        // Cached move-tree DOM for in-place step highlighting (preserves scrollTop)
+        let treeNodeMap = new Map();
+        let treeBtnToEntry = new WeakMap();
+        let prevCurrentBtn = null;
+        let prevOnPathBtns = [];
+
+        // Cached legal moves for current Mate Mode position
+        let mateLegalCache = { stateRef: null, moves: null };
+        function invalidateMateLegalCache() {
+            mateLegalCache.stateRef = null;
+            mateLegalCache.moves = null;
+        }
 
         function sideLabel(color) {
             return color === 'w' ? 'Trắng' : 'Đen';
@@ -1362,7 +1737,6 @@
         function syncControlStates() {
             const busy = isGeneratingMate || isSolving || isLoadingImage;
             const lockConfigAndPalette = mateMode || busy;
-            const turnRadios = panel.querySelectorAll('input[name="chess-turn"]');
 
             if (colsInput) colsInput.disabled = lockConfigAndPalette;
             if (rowsInput) rowsInput.disabled = lockConfigAndPalette;
@@ -1375,9 +1749,8 @@
                 turnRadios[i].disabled = lockConfigAndPalette;
             }
 
-            const toolBtns = paletteEl.querySelectorAll('.chess-tool-btn[data-tool]');
-            for (let i = 0; i < toolBtns.length; i++) {
-                toolBtns[i].disabled = lockConfigAndPalette;
+            for (let i = 0; i < cachedToolBtns.length; i++) {
+                cachedToolBtns[i].disabled = lockConfigAndPalette;
             }
 
             if (busy) {
@@ -1386,7 +1759,7 @@
                 if (solveBtn) solveBtn.disabled = true;
                 if (clearBtn) clearBtn.disabled = true;
             } else if (mateMode) {
-                if (undoBtn) undoBtn.disabled = false;
+                if (undoBtn) undoBtn.disabled = isMachineThinking;
                 if (redoBtn) redoBtn.disabled = true;
                 if (solveBtn) solveBtn.disabled = false;
                 if (clearBtn) clearBtn.disabled = false;
@@ -1411,6 +1784,7 @@
 
         function applySnapshotToBoard(snap) {
             state = cloneState(snap);
+            invalidateMateLegalCache();
             rowsInput.value = String(state.rows);
             colsInput.value = String(state.cols);
             resetSolutionUI();
@@ -1428,6 +1802,7 @@
                 }
                 const prev = mateHistory.pop();
                 state = cloneState(prev.state);
+                invalidateMateLegalCache();
                 mateMovesUsed = prev.movesUsed;
                 lastMoveHighlight = prev.lastMove ? { from: prev.lastMove.from, to: prev.lastMove.to } : null;
                 mateFinished = prev.finished;
@@ -1488,13 +1863,14 @@
         }
 
         function renderPalette() {
-            if (!paletteEl.querySelector('.chess-tool-btn[data-tool]')) {
+            if (cachedToolBtns.length === 0) {
                 if (paletteBlackEl && paletteWhiteEl && paletteActionsEl) {
                     const blackFrag = document.createDocumentFragment();
                     const whiteFrag = document.createDocumentFragment();
                     const actionsFrag = document.createDocumentFragment();
                     PALETTE_ITEMS.forEach(function (item) {
                         const btn = createPaletteBtn(item);
+                        cachedToolBtns.push(btn);
                         if (item.group === 'black') blackFrag.appendChild(btn);
                         else if (item.group === 'white') whiteFrag.appendChild(btn);
                         else actionsFrag.appendChild(btn);
@@ -1506,14 +1882,15 @@
                 }
                 const frag = document.createDocumentFragment();
                 PALETTE_ITEMS.forEach(function (item) {
-                    frag.appendChild(createPaletteBtn(item));
+                    const btn = createPaletteBtn(item);
+                    cachedToolBtns.push(btn);
+                    frag.appendChild(btn);
                 });
                 paletteEl.insertBefore(frag, undoBtn || null);
                 return;
             }
-            const toolBtns = paletteEl.querySelectorAll('.chess-tool-btn[data-tool]');
-            for (let i = 0; i < toolBtns.length; i++) {
-                toolBtns[i].classList.toggle('is-active', toolBtns[i].dataset.tool === activeTool);
+            for (let i = 0; i < cachedToolBtns.length; i++) {
+                cachedToolBtns[i].classList.toggle('is-active', cachedToolBtns[i].dataset.tool === activeTool);
             }
         }
 
@@ -1525,6 +1902,7 @@
         function exitReplayMode() {
             if (!replaySnapshot) return;
             state = cloneState(replaySnapshot);
+            invalidateMateLegalCache();
             replaySnapshot = null;
             lastMoveHighlight = null;
             replayBar.hidden = true;
@@ -1536,6 +1914,9 @@
             selectedSolutionIdx = 0;
             activePath = [];
             activeStepIdx = 0;
+            treeNodeMap.clear();
+            prevCurrentBtn = null;
+            prevOnPathBtns = [];
             solutionTabsEl.innerHTML = '';
             treeEl.innerHTML = '<div class="chess-tree-empty">Bấm "Tìm nước chiếu bí" để chạy vét cạn.</div>';
             statsEl.textContent = '';
@@ -1547,7 +1928,11 @@
             if (!mateMode || mateFinished || isMachineThinking) return [];
             const piece = state.board[fromIdx];
             if (!piece || piece[0] !== mateSide) return [];
-            const allMoves = generateLegalMoves(state, mateSide);
+            if (mateLegalCache.stateRef !== state || !mateLegalCache.moves) {
+                mateLegalCache.stateRef = state;
+                mateLegalCache.moves = generateLegalMoves(state, mateSide);
+            }
+            const allMoves = mateLegalCache.moves;
             const out = [];
             for (let i = 0; i < allMoves.length; i++) {
                 if (allMoves[i].from === fromIdx) out.push(allMoves[i]);
@@ -1563,6 +1948,8 @@
         }
 
         function exitMateMode() {
+            taskGeneration++;
+            workerClient.cancelActive();
             if (mateMachineTimer) {
                 clearTimeout(mateMachineTimer);
                 mateMachineTimer = null;
@@ -1576,10 +1963,13 @@
             mateHistory = [];
             selectedMateSquare = null;
             mateMovesUsed = 0;
+            invalidateMateLegalCache();
         }
 
-        function renderBoard() {
-            const rows = state.rows, cols = state.cols;
+        function ensureBoardDom(rows, cols) {
+            if (boardDom.rows === rows && boardDom.cols === cols && boardDom.squares.length === rows * cols) {
+                return;
+            }
             const frag = document.createDocumentFragment();
             const wrap = document.createElement('div');
             wrap.className = 'chess-grid-wrap';
@@ -1588,13 +1978,8 @@
             grid.className = 'chess-grid';
             grid.style.gridTemplateColumns = '22px repeat(' + cols + ', minmax(38px, 56px))';
 
-            const legalMap = new Map();
-            if (mateMode && selectedMateSquare !== null && !mateFinished && !isMachineThinking) {
-                const moves = getMateLegalMovesFrom(selectedMateSquare);
-                for (let i = 0; i < moves.length; i++) {
-                    legalMap.set(moves[i].to, moves[i]);
-                }
-            }
+            const squares = new Array(rows * cols);
+            const pieceSpans = new Array(rows * cols);
 
             for (let r = 0; r < rows; r++) {
                 const rankLabel = document.createElement('div');
@@ -1610,38 +1995,17 @@
                     cellBtn.dataset.idx = String(idx);
                     cellBtn.setAttribute('aria-label', coordName(idx, rows, cols));
 
-                    if (state.blocked[idx]) {
-                        cellBtn.classList.add('is-blocked');
-                        cellBtn.textContent = '';
-                    } else if (state.board[idx]) {
-                        const meta = PIECE_META[state.board[idx]];
-                        const span = document.createElement('span');
-                        span.className = 'chess-piece ' + (meta.color === 'w' ? 'is-white' : 'is-black');
-                        span.textContent = meta.symbol;
-                        cellBtn.appendChild(span);
-                        if (mateMode && !mateFinished && !isMachineThinking && meta.color === mateSide) {
-                            cellBtn.classList.add('is-mate-piece');
-                        }
-                    }
+                    const span = document.createElement('span');
+                    span.className = 'chess-piece';
+                    span.hidden = true;
+                    cellBtn.appendChild(span);
 
-                    if (mateMode && selectedMateSquare === idx) {
-                        cellBtn.classList.add('is-mate-selected');
-                    }
-
-                    const legalMove = legalMap.get(idx);
-                    if (legalMove) {
-                        cellBtn.classList.add(legalMove.captured ? 'is-legal-capture' : 'is-legal-target');
-                    }
-
-                    if (lastMoveHighlight && (lastMoveHighlight.from === idx || lastMoveHighlight.to === idx)) {
-                        cellBtn.classList.add('is-last-move');
-                    }
-
+                    squares[idx] = cellBtn;
+                    pieceSpans[idx] = span;
                     grid.appendChild(cellBtn);
                 }
             }
 
-            // Bottom file labels
             const corner = document.createElement('div');
             corner.className = 'chess-axis-label';
             grid.appendChild(corner);
@@ -1654,8 +2018,61 @@
 
             wrap.appendChild(grid);
             frag.appendChild(wrap);
-            boardHost.innerHTML = '';
+            boardHost.textContent = '';
             boardHost.appendChild(frag);
+
+            boardDom.rows = rows;
+            boardDom.cols = cols;
+            boardDom.gridEl = grid;
+            boardDom.squares = squares;
+            boardDom.pieceSpans = pieceSpans;
+        }
+
+        function renderBoard() {
+            const rows = state.rows, cols = state.cols;
+            ensureBoardDom(rows, cols);
+
+            const legalMap = new Map();
+            if (mateMode && selectedMateSquare !== null && !mateFinished && !isMachineThinking) {
+                const moves = getMateLegalMovesFrom(selectedMateSquare);
+                for (let i = 0; i < moves.length; i++) {
+                    legalMap.set(moves[i].to, moves[i]);
+                }
+            }
+
+            const canMoveMate = mateMode && !mateFinished && !isMachineThinking;
+            const total = rows * cols;
+            for (let idx = 0; idx < total; idx++) {
+                const cellBtn = boardDom.squares[idx];
+                const span = boardDom.pieceSpans[idx];
+                const isBlocked = state.blocked[idx] === 1;
+                const pieceCode = isBlocked ? null : state.board[idx];
+
+                cellBtn.classList.toggle('is-blocked', isBlocked);
+                cellBtn.classList.remove('is-drag-source', 'is-drag-over');
+
+                if (pieceCode) {
+                    const meta = PIECE_META[pieceCode];
+                    if (span.hidden) span.hidden = false;
+                    if (span.textContent !== meta.symbol) span.textContent = meta.symbol;
+                    const wantCls = 'chess-piece ' + (meta.color === 'w' ? 'is-white' : 'is-black');
+                    if (span.className !== wantCls) span.className = wantCls;
+                    cellBtn.classList.toggle('is-mate-piece', canMoveMate && meta.color === mateSide);
+                } else {
+                    if (!span.hidden) span.hidden = true;
+                    if (span.textContent !== '') span.textContent = '';
+                    cellBtn.classList.remove('is-mate-piece');
+                }
+
+                cellBtn.classList.toggle('is-mate-selected', mateMode && selectedMateSquare === idx);
+
+                const legalMove = legalMap.get(idx);
+                cellBtn.classList.toggle('is-legal-capture', Boolean(legalMove && legalMove.captured));
+                cellBtn.classList.toggle('is-legal-target', Boolean(legalMove && !legalMove.captured));
+
+                const isLast = Boolean(lastMoveHighlight && (lastMoveHighlight.from === idx || lastMoveHighlight.to === idx));
+                cellBtn.classList.toggle('is-last-move', isLast);
+            }
         }
 
         function collectDefaultPath(rootNode) {
@@ -1668,17 +2085,46 @@
             return path;
         }
 
+        function updateTreeHighlight() {
+            if (prevCurrentBtn) {
+                prevCurrentBtn.classList.remove('is-current');
+                prevCurrentBtn = null;
+            }
+            for (let i = 0; i < prevOnPathBtns.length; i++) {
+                prevOnPathBtns[i].classList.remove('is-on-path');
+            }
+            prevOnPathBtns = [];
+
+            const activeCurrentNode = activeStepIdx > 0 ? activePath[activeStepIdx - 1] : null;
+            for (let i = 0; i < activePath.length; i++) {
+                const node = activePath[i];
+                const btn = treeNodeMap.get(node);
+                if (!btn) continue;
+                if (node === activeCurrentNode) {
+                    btn.classList.add('is-current');
+                    prevCurrentBtn = btn;
+                } else {
+                    btn.classList.add('is-on-path');
+                    prevOnPathBtns.push(btn);
+                }
+            }
+            if (prevCurrentBtn && typeof prevCurrentBtn.scrollIntoView === 'function') {
+                prevCurrentBtn.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }
+        }
+
         function applyStep(stepIdx) {
             if (!replaySnapshot) return;
             activeStepIdx = Math.max(0, Math.min(stepIdx, activePath.length));
             state = cloneState(replaySnapshot);
+            invalidateMateLegalCache();
             lastMoveHighlight = null;
             for (let i = 0; i < activeStepIdx; i++) {
                 applyMove(state, activePath[i].move);
                 lastMoveHighlight = { from: activePath[i].move.from, to: activePath[i].move.to };
             }
             renderBoard();
-            renderTree();
+            updateTreeHighlight();
             updateReplayButtons();
         }
 
@@ -1702,11 +2148,13 @@
             }).join('');
         }
 
-        function renderTree() {
+        function buildTreeDom() {
+            treeNodeMap.clear();
+            treeBtnToEntry = new WeakMap();
+            prevCurrentBtn = null;
+            prevOnPathBtns = [];
             if (!currentResult || !currentResult.solutions.length) return;
             const rootNode = currentResult.solutions[selectedSolutionIdx].tree;
-            const activeSet = new Set(activePath);
-            const activeCurrentNode = activeStepIdx > 0 ? activePath[activeStepIdx - 1] : null;
 
             function buildDom(node, pathToHere, depth) {
                 const ul = document.createElement('ul');
@@ -1716,21 +2164,14 @@
 
                 const btn = document.createElement('button');
                 btn.type = 'button';
-                btn.className = 'chess-node-btn';
-                if (node === activeCurrentNode) btn.classList.add('is-current');
-                else if (activeSet.has(node)) btn.classList.add('is-on-path');
-                if (node.mate) btn.classList.add('is-mate');
+                btn.className = 'chess-node-btn' + (node.mate ? ' is-mate' : '');
 
                 const moveNumber = Math.ceil(node.ply / 2);
                 const prefix = node.ply % 2 === 1 ? (moveNumber + '. ') : (moveNumber + '... ');
                 btn.textContent = prefix + node.notation;
 
-                btn.addEventListener('click', function () {
-                    // Extend path along primary line from clicked node so Forward works smoothly.
-                    const tail = node.children && node.children.length ? collectDefaultPath(node.children[0]) : [];
-                    activePath = pathToHere.concat([node]).concat(tail);
-                    applyStep(pathToHere.length + 1);
-                });
+                treeNodeMap.set(node, btn);
+                treeBtnToEntry.set(btn, { node: node, pathToHere: pathToHere });
 
                 li.appendChild(btn);
 
@@ -1745,21 +2186,36 @@
                 return ul;
             }
 
-            treeEl.innerHTML = '';
+            treeEl.textContent = '';
             treeEl.appendChild(buildDom(rootNode, [], 0));
         }
+
+        // Single delegated click listener for all move-tree buttons
+        treeEl.addEventListener('click', function (e) {
+            const btn = e.target.closest('.chess-node-btn');
+            if (!btn) return;
+            const entry = treeBtnToEntry.get(btn);
+            if (!entry) return;
+            const node = entry.node;
+            const tail = node.children && node.children.length ? collectDefaultPath(node.children[0]) : [];
+            activePath = entry.pathToHere.concat([node]).concat(tail);
+            applyStep(entry.pathToHere.length + 1);
+        });
 
         function selectSolution(idx) {
             if (!currentResult || !currentResult.solutions[idx]) return;
             selectedSolutionIdx = idx;
             activePath = collectDefaultPath(currentResult.solutions[idx].tree);
             renderSolutionTabs();
+            buildTreeDom();
             applyStep(1);
         }
 
         function getSideToMove() {
-            const el = panel.querySelector('input[name="chess-turn"]:checked');
-            return el ? el.value : 'w';
+            for (let i = 0; i < turnRadios.length; i++) {
+                if (turnRadios[i].checked) return turnRadios[i].value;
+            }
+            return 'w';
         }
 
         paletteEl.addEventListener('click', function (e) {
@@ -1781,10 +2237,10 @@
             });
 
             applyMove(state, move);
+            invalidateMateLegalCache();
             mateMovesUsed++;
             lastMoveHighlight = { from: move.from, to: move.to };
             selectedMateSquare = null;
-            renderBoard();
 
             const defender = oppColor(mateSide);
             const defMoves = generateLegalMoves(state, defender);
@@ -1793,49 +2249,84 @@
                 if (isInCheck(state, defender)) {
                     mateWon = true;
                     syncControlStates();
+                    renderBoard();
                     setStatus('Chính xác! Đại ca bấm Mate chơi để chơi tiếp', 'info');
                 } else {
+                    syncControlStates();
+                    renderBoard();
                     setStatus('Hòa cờ (máy hết nước đi nhưng không bị chiếu). Bấm Undo để đi lại hoặc Tìm nước chiếu bí để xem đáp án.', 'error');
                 }
                 return;
             }
 
             isMachineThinking = true;
+            syncControlStates();
+            renderBoard();
+
+            const genAtStart = taskGeneration;
+            const remaining = mateTargetMoves - mateMovesUsed;
+            const snapState = cloneState(state);
+
             mateMachineTimer = setTimeout(function () {
                 mateMachineTimer = null;
-                isMachineThinking = false;
-                if (!mateMode) return;
+                if (!mateMode || genAtStart !== taskGeneration) return;
 
-                const remaining = mateTargetMoves - mateMovesUsed;
-                const reply = pickDefensiveMove(state, mateSide, remaining, defMoves);
-                if (reply) {
-                    applyMove(state, reply);
-                    lastMoveHighlight = { from: reply.from, to: reply.to };
-                }
-                renderBoard();
+                workerClient.runTask(
+                    {
+                        type: 'pickDefense',
+                        state: snapState,
+                        attackerSide: mateSide,
+                        remaining: remaining,
+                        defMoves: defMoves
+                    },
+                    function () {
+                        return pickDefensiveMove(snapState, mateSide, remaining, defMoves);
+                    }
+                ).then(function (reply) {
+                    if (!mateMode || genAtStart !== taskGeneration) return;
+                    isMachineThinking = false;
 
-                if (mateMovesUsed >= mateTargetMoves) {
-                    mateFinished = true;
-                    setStatus('Hết ' + mateTargetMoves + ' nước nhưng chưa chiếu bí được máy! Bấm Undo để đi lại hoặc Tìm nước chiếu bí để xem đáp án.', 'error');
-                    return;
-                }
+                    if (reply) {
+                        applyMove(state, reply);
+                        invalidateMateLegalCache();
+                        lastMoveHighlight = { from: reply.from, to: reply.to };
+                    }
 
-                const nextAttMoves = generateLegalMoves(state, mateSide);
-                if (nextAttMoves.length === 0) {
-                    mateFinished = true;
-                    const msg = isInCheck(state, mateSide)
-                        ? 'Bạn đã bị chiếu bí! Bấm Undo để đi lại.'
-                        : 'Hòa cờ (bạn hết nước đi hợp lệ). Bấm Undo để đi lại.';
-                    setStatus(msg, 'error');
-                    return;
-                }
+                    if (mateMovesUsed >= mateTargetMoves) {
+                        mateFinished = true;
+                        syncControlStates();
+                        renderBoard();
+                        setStatus('Hết ' + mateTargetMoves + ' nước nhưng chưa chiếu bí được máy! Bấm Undo để đi lại hoặc Tìm nước chiếu bí để xem đáp án.', 'error');
+                        return;
+                    }
 
-                setStatus('Mode Mate: ' + sideLabel(mateSide) + ' đi — Lượt ' + (mateMovesUsed + 1) + '/' + mateTargetMoves + '.', 'info');
-            }, 120);
+                    const nextAttMoves = generateLegalMoves(state, mateSide);
+                    if (nextAttMoves.length === 0) {
+                        mateFinished = true;
+                        const msg = isInCheck(state, mateSide)
+                            ? 'Bạn đã bị chiếu bí! Bấm Undo để đi lại.'
+                            : 'Hòa cờ (bạn hết nước đi hợp lệ). Bấm Undo để đi lại.';
+                        syncControlStates();
+                        renderBoard();
+                        setStatus(msg, 'error');
+                        return;
+                    }
+
+                    syncControlStates();
+                    renderBoard();
+                    setStatus('Mode Mate: ' + sideLabel(mateSide) + ' đi — Lượt ' + (mateMovesUsed + 1) + '/' + mateTargetMoves + '.', 'info');
+                }).catch(function () {
+                    if (genAtStart !== taskGeneration) return;
+                    isMachineThinking = false;
+                    syncControlStates();
+                    renderBoard();
+                });
+            }, 90);
         }
 
         boardHost.addEventListener('pointerdown', function (e) {
             if (!mateMode || mateFinished || isMachineThinking) return;
+            if (e.isPrimary === false) return;
             if (e.button !== undefined && e.button !== 0) return;
 
             const cellBtn = e.target.closest('.chess-square');
@@ -1844,36 +2335,82 @@
             const piece = state.board[fromIdx];
             if (!piece || piece[0] !== mateSide) return;
 
+            const activePointerId = e.pointerId;
             const legalMoves = getMateLegalMovesFrom(fromIdx);
             const startX = e.clientX;
             const startY = e.clientY;
             let isDragging = false;
             let ghostEl = null;
             let hoveredCell = null;
+            let rafId = 0;
+            let latestX = startX;
+            let latestY = startY;
+            let boardOriginX = 0;
+            let boardOriginY = 0;
+            let cellW = 0;
+            let cellH = 0;
+
             const legalByTo = new Map();
             for (let i = 0; i < legalMoves.length; i++) {
                 legalByTo.set(legalMoves[i].to, legalMoves[i]);
             }
 
+            function measureSquareMetrics() {
+                const firstSq = boardDom.squares[0];
+                const lastSq = boardDom.squares[boardDom.squares.length - 1];
+                if (!firstSq || !lastSq) return;
+                const r0 = firstSq.getBoundingClientRect();
+                const r1 = lastSq.getBoundingClientRect();
+                boardOriginX = r0.left;
+                boardOriginY = r0.top;
+                cellW = boardDom.cols > 1 ? (r1.right - r0.left) / boardDom.cols : r0.width;
+                cellH = boardDom.rows > 1 ? (r1.bottom - r0.top) / boardDom.rows : r0.height;
+            }
+
+            function hitSquareIndex(clientX, clientY) {
+                if (cellW <= 0 || cellH <= 0) return -1;
+                const c = Math.floor((clientX - boardOriginX) / cellW);
+                const r = Math.floor((clientY - boardOriginY) / cellH);
+                if (r < 0 || r >= boardDom.rows || c < 0 || c >= boardDom.cols) return -1;
+                return r * boardDom.cols + c;
+            }
+
             function markLegalTargets(active) {
-                const squares = boardHost.querySelectorAll('.chess-square');
+                const squares = boardDom.squares;
                 for (let i = 0; i < squares.length; i++) {
                     const sq = squares[i];
-                    const sqIdx = parseInt(sq.dataset.idx, 10);
+                    // Always clear stale tap-selection and previous legal highlights first
+                    sq.classList.remove('is-mate-selected', 'is-drag-source', 'is-legal-target', 'is-legal-capture', 'is-drag-over');
                     if (active) {
-                        if (sqIdx === fromIdx) sq.classList.add('is-drag-source');
-                        const lm = legalByTo.get(sqIdx);
+                        if (i === fromIdx) sq.classList.add('is-drag-source');
+                        const lm = legalByTo.get(i);
                         if (lm) sq.classList.add(lm.captured ? 'is-legal-capture' : 'is-legal-target');
-                    } else {
-                        sq.classList.remove('is-drag-source', 'is-legal-target', 'is-legal-capture', 'is-drag-over');
                     }
                 }
+            }
+
+            function updateDragFrame() {
+                rafId = 0;
+                if (ghostEl) {
+                    ghostEl.style.transform = 'translate3d(' + latestX + 'px,' + latestY + 'px,0) translate(-50%,-50%)';
+                }
+                const targetIdx = hitSquareIndex(latestX, latestY);
+                const nextHovered = (targetIdx >= 0 && legalByTo.has(targetIdx)) ? boardDom.squares[targetIdx] : null;
+                if (hoveredCell && hoveredCell !== nextHovered) {
+                    hoveredCell.classList.remove('is-drag-over');
+                }
+                hoveredCell = nextHovered;
+                if (hoveredCell) hoveredCell.classList.add('is-drag-over');
             }
 
             function cleanup() {
                 document.removeEventListener('pointermove', onPointerMove);
                 document.removeEventListener('pointerup', onPointerUp);
                 document.removeEventListener('pointercancel', onPointerCancel);
+                if (rafId) {
+                    cancelAnimationFrame(rafId);
+                    rafId = 0;
+                }
                 if (ghostEl && ghostEl.parentNode) ghostEl.parentNode.removeChild(ghostEl);
                 ghostEl = null;
                 if (hoveredCell) hoveredCell.classList.remove('is-drag-over');
@@ -1883,44 +2420,37 @@
             }
 
             function onPointerMove(ev) {
-                const dx = ev.clientX - startX;
-                const dy = ev.clientY - startY;
+                if (ev.pointerId !== activePointerId) return;
+                latestX = ev.clientX;
+                latestY = ev.clientY;
+                const dx = latestX - startX;
+                const dy = latestY - startY;
                 if (!isDragging) {
                     if (dx * dx + dy * dy < 25) return;
                     isDragging = true;
                     selectedMateSquare = null;
+                    measureSquareMetrics();
                     markLegalTargets(true);
 
                     const meta = PIECE_META[piece];
                     ghostEl = document.createElement('span');
                     ghostEl.className = 'chess-drag-ghost chess-piece ' + (meta.color === 'w' ? 'is-white' : 'is-black');
                     ghostEl.textContent = meta.symbol;
+                    ghostEl.style.transform = 'translate3d(' + latestX + 'px,' + latestY + 'px,0) translate(-50%,-50%)';
                     document.body.appendChild(ghostEl);
                 }
 
-                if (ghostEl) {
-                    ghostEl.style.left = ev.clientX + 'px';
-                    ghostEl.style.top = ev.clientY + 'px';
+                if (!rafId) {
+                    rafId = requestAnimationFrame(updateDragFrame);
                 }
-
-                const elUnder = document.elementFromPoint(ev.clientX, ev.clientY);
-                const targetCell = elUnder ? elUnder.closest('.chess-square') : null;
-                const targetIdx = targetCell ? parseInt(targetCell.dataset.idx, 10) : -1;
-                const nextHovered = (targetCell && legalByTo.has(targetIdx)) ? targetCell : null;
-                if (hoveredCell && hoveredCell !== nextHovered) {
-                    hoveredCell.classList.remove('is-drag-over');
-                }
-                hoveredCell = nextHovered;
-                if (hoveredCell) hoveredCell.classList.add('is-drag-over');
             }
 
             function finishPointer(ev, cancelled) {
+                if (ev.pointerId !== activePointerId) return;
                 const wasDragging = isDragging;
                 let dropIdx = -1;
                 if (wasDragging && !cancelled) {
-                    const elUnder = document.elementFromPoint(ev.clientX, ev.clientY);
-                    const targetCell = elUnder ? elUnder.closest('.chess-square') : null;
-                    if (targetCell) dropIdx = parseInt(targetCell.dataset.idx, 10);
+                    dropIdx = hitSquareIndex(ev.clientX, ev.clientY);
                 }
                 cleanup();
 
@@ -2001,6 +2531,7 @@
         });
 
         resizeBtn.addEventListener('click', function () {
+            if (mateMode || isGeneratingMate || isSolving || isLoadingImage) return;
             const r = Math.max(2, Math.min(10, parseInt(rowsInput.value, 10) || 6));
             const c = Math.max(2, Math.min(10, parseInt(colsInput.value, 10) || 5));
             rowsInput.value = String(r);
@@ -2017,8 +2548,12 @@
         });
 
         function setSideToMove(color) {
-            const radio = panel.querySelector('input[name="chess-turn"][value="' + color + '"]');
-            if (radio) radio.checked = true;
+            for (let i = 0; i < turnRadios.length; i++) {
+                if (turnRadios[i].value === color) {
+                    turnRadios[i].checked = true;
+                    break;
+                }
+            }
         }
 
         function setupNumericInput(inputEl, onInputExtra) {
@@ -2071,7 +2606,7 @@
             }
         });
 
-        panel.querySelectorAll('input[name="chess-turn"]').forEach(function (radio) {
+        turnRadios.forEach(function (radio) {
             radio.addEventListener('change', function () {
                 if (replaySnapshot) {
                     exitReplayMode();
@@ -2082,6 +2617,7 @@
         });
 
         async function loadChessImage(file) {
+            if (mateMode || isGeneratingMate || isSolving || isLoadingImage) return;
             if (!file || file.type.indexOf('image/') !== 0) {
                 setStatus('File không phải là hình ảnh.', 'error');
                 return;
@@ -2128,11 +2664,24 @@
         }
 
         panel.addEventListener('chess:loadimage', function (e) {
+            if (mateMode || isGeneratingMate || isSolving || isLoadingImage) return;
             if (e.detail) loadChessImage(e.detail);
+        });
+
+        panel.addEventListener('chess:hidden', function () {
+            cancelActiveDrag();
+            if (isGeneratingMate) {
+                taskGeneration++;
+                workerClient.cancelActive();
+                isGeneratingMate = false;
+                syncControlStates();
+                setStatus('', '');
+            }
         });
 
         if (fullBtn) {
             fullBtn.addEventListener('click', function () {
+                if (mateMode || isGeneratingMate || isSolving || isLoadingImage) return;
                 if (replaySnapshot) exitReplayMode();
                 const nextState = createFull8x8();
                 if (!statesEqual(state, nextState)) {
@@ -2214,18 +2763,25 @@
             syncControlStates();
             setStatus('Đang vét cạn cây nước đi...', 'info');
 
-            setTimeout(function () {
-                const res = solveForcedMate(state, side, maxMoves, {
-                    exactMode: true,
-                    findAllFirstMoves: true,
-                    bottomColor: state.fixedBottomColor || side
-                });
+            const genAtStart = ++taskGeneration;
+            const snapState = cloneState(state);
+            const solveOpts = {
+                exactMode: true,
+                findAllFirstMoves: true,
+                bottomColor: state.fixedBottomColor || side
+            };
+
+            workerClient.runTask(
+                { type: 'solve', state: snapState, side: side, maxMoves: maxMoves, opts: solveOpts },
+                function () { return solveForcedMate(snapState, side, maxMoves, solveOpts); }
+            ).then(function (res) {
+                if (genAtStart !== taskGeneration) return;
                 isSolving = false;
                 syncControlStates();
 
-                if (!res.ok) {
+                if (!res || !res.ok) {
                     resetSolutionUI();
-                    setStatus(res.error, 'error');
+                    setStatus((res && res.error) || 'Không thể giải thế cờ.', 'error');
                     return;
                 }
 
@@ -2251,7 +2807,12 @@
                 replayBar.hidden = false;
                 setStatus('Tìm thấy ' + res.solutions.length + ' nước đầu chiếu bí được.', 'info');
                 selectSolution(0);
-            }, 15);
+            }).catch(function (err) {
+                if (genAtStart !== taskGeneration) return;
+                isSolving = false;
+                syncControlStates();
+                setStatus((err && err.message) || 'Lỗi khi tìm nước chiếu bí.', 'error');
+            });
         }
 
         solveBtn.addEventListener('click', function () {
@@ -2289,22 +2850,11 @@
                 syncControlStates();
                 setStatus('Đang tạo thế cờ chiếu bí ngẫu nhiên...', 'info');
 
-                const gen = createMatePuzzleGenerator();
+                const genAtStart = ++taskGeneration;
 
-                function runSlice() {
-                    const sliceStart = Date.now();
-                    let out = null;
-                    while (Date.now() - sliceStart < 60) {
-                        out = gen.step();
-                        if (out.done) break;
-                    }
-                    if (!out || !out.done) {
-                        setTimeout(runSlice, 0);
-                        return;
-                    }
-
+                function applyGeneratedPuzzle(puzzle) {
+                    if (genAtStart !== taskGeneration) return;
                     isGeneratingMate = false;
-                    const puzzle = out.puzzle;
                     if (!puzzle) {
                         syncControlStates();
                         setStatus('Chưa tạo được thế cờ phù hợp, vui lòng bấm Mate lại.', 'error');
@@ -2322,6 +2872,7 @@
                     selectedMateSquare = null;
 
                     state = cloneState(puzzle.state);
+                    invalidateMateLegalCache();
                     rowsInput.value = String(state.rows);
                     colsInput.value = String(state.cols);
                     setSideToMove(mateSide);
@@ -2339,7 +2890,21 @@
                     setStatus('Mode Mate: ' + sideLabel(mateSide) + ' đi trước — chiếu bí trong ' + mateTargetMoves + ' nước (Lượt 1/' + mateTargetMoves + ').', 'info');
                 }
 
-                setTimeout(runSlice, 15);
+                workerClient.runTask(
+                    { type: 'generateMate', opts: {} },
+                    function () {
+                        const gen = createMatePuzzleGenerator();
+                        while (true) {
+                            const out = gen.step();
+                            if (out.done) return out.puzzle;
+                        }
+                    }
+                ).then(applyGeneratedPuzzle).catch(function () {
+                    if (genAtStart !== taskGeneration) return;
+                    isGeneratingMate = false;
+                    syncControlStates();
+                    setStatus('Chưa tạo được thế cờ phù hợp, vui lòng bấm Mate lại.', 'error');
+                });
             });
         }
 

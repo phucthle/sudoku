@@ -1,10 +1,11 @@
-const CACHE_NAME = 'sudoku-pwa-v12';
+const CACHE_NAME = 'sudoku-pwa-v2';
 const ASSETS = [
     './',
     './index.html',
     './sodoku.html',
     './killer-solver.js',
     './chess-solver.js',
+    './stock-game.js',
     './pwa-updater.js',
     './manifest.webmanifest',
     './favicon.ico',
