@@ -2189,21 +2189,20 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     /* ===================== EVENTS ===================== */
-    speedButtons.forEach(function (btn) {
-        btn.addEventListener('click', function () {
+    if (speedGroup) {
+        speedGroup.addEventListener('click', function () {
             if (state.running) return;
-            const sec = parseInt(btn.dataset.sec, 10);
-            if (sec !== 15 && sec !== 30) return;
-            state.candleSeconds = sec;
-            state.tickMs = Math.round((sec * 1000) / TICKS_PER_CANDLE);
+            const nextSec = state.candleSeconds === 15 ? 30 : 15;
+            state.candleSeconds = nextSec;
+            state.tickMs = Math.round((nextSec * 1000) / TICKS_PER_CANDLE);
             speedButtons.forEach(function (b) {
-                const active = b === btn;
+                const active = parseInt(b.dataset.sec, 10) === nextSec;
                 b.classList.toggle('is-active', active);
                 b.setAttribute('aria-pressed', active ? 'true' : 'false');
             });
             updateStatusPills();
         });
-    });
+    }
     navInput.addEventListener('blur', function () {
         if (state.running) return;
         const parsed = parseNavInput(navInput.value);

@@ -1495,6 +1495,7 @@ document.addEventListener('DOMContentLoaded', function () {
     const panelChess = document.getElementById('panel-chess');
     const panelKiller = document.getElementById('panel-killer');
     const sudokuSubClassic = document.getElementById('sudoku-sub-classic');
+    const sudokuModeGroup = document.getElementById('sudoku-mode-group');
     const sudokuModeButtons = Array.from(panelSudoku.querySelectorAll('.sudoku-mode-btn'));
 
     const tabEntries = [
@@ -1515,11 +1516,11 @@ document.addEventListener('DOMContentLoaded', function () {
         });
     }
 
-    sudokuModeButtons.forEach(function (btn) {
-        btn.addEventListener('click', function () {
-            setSudokuSubMode(btn.dataset.mode === 'killer');
+    if (sudokuModeGroup) {
+        sudokuModeGroup.addEventListener('click', function () {
+            setSudokuSubMode(panelKiller.hidden);
         });
-    });
+    }
 
     let activeTabBtn = tabSudoku;
 
