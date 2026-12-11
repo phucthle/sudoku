@@ -19,6 +19,8 @@ document.addEventListener('DOMContentLoaded', function () {
     const positionsBox = document.getElementById('stock-positions');
     const positionsBody = document.getElementById('stock-positions-body');
     const feedbackEl = document.getElementById('stock-feedback');
+    const profileGroup = document.getElementById('stock-profile-group');
+    const profileButtons = profileGroup ? Array.from(profileGroup.querySelectorAll('.stock-profile-btn')) : [];
     const speedGroup = document.getElementById('stock-speed-group');
     const speedButtons = Array.from(panelStock.querySelectorAll('.stock-speed-btn'));
     const timerPill = document.getElementById('stock-timer-pill');
@@ -36,6 +38,7 @@ document.addEventListener('DOMContentLoaded', function () {
 
     const state = {
         running: false,
+        profile: 'BANK',
         candleSeconds: 15,
         tickMs: 125,
         nav: DEFAULT_NAV,
@@ -628,20 +631,275 @@ document.addEventListener('DOMContentLoaded', function () {
         return ftdEngine.rebuild(bars);
     }
 
-    /* ===================== STOCHASTIC CYCLE DIRECTOR + MA50 S/R ===================== */
-    function createDirector() {
+    /* ===================== DUAL-REGIME AUTO-MIX DIRECTOR + SECTOR PROFILES + MA50 S/R ===================== */
+    // Empirical sector profiles calibrated on HOSE data:
+    // - BANK: blend of VN-Index (2013+) and HDB (2018+)
+    // - CHUNG: calibrated directly on SSI (2018+ primary, 2013+ cross-checked)
+    // - THEP: calibrated directly on HPG (2018+ primary, 2013+ cross-checked)
+    const AMP_STREAK_MIN = 6;
+    const AMP_STREAK_P = 0.22;
+    const AMP_SV_PHI = 0.94;
+    const AMP_SV_SIGMA = 0.16;
+    const AMP_TRUEGAP = 0.95;
+
+    const STOCK_PROFILES = {
+        BANK: {
+            key: 'BANK',
+            label: 'Bank',
+            baseVolMin: 4e6,
+            baseVolMax: 10e6,
+            minVolAbs: 200000,
+            startMin: 14.0,
+            startMax: 19.5,
+            normMin: 13.5,
+            normMax: 20.5,
+            anchor: 18.5,
+            lowGuard: 9.5,
+            highGuard: 34.0,
+            startCalmProb: 0.42,
+            calmDur: [30, 66],
+            hotDur: [28, 60],
+            shockDur: [8, 16],
+            calmToHot: 0.84,
+            hotToCalm: 0.50,
+            shockToCalm: 0.48,
+            bodyUpCalm: 1.05,
+            bodyUpHot: 1.07,
+            bodyUpShock: 1.12,
+            bodyDnCalm: 0.98,
+            bodyDnHot: 0.94,
+            bodyDnShock: 0.98,
+            flip: 0.38,
+            svNorm: 0.08,
+            dnSoft: 0.025,
+            dnSoftK: 0.75,
+            wickCalm: 0.78,
+            wickHot: 0.74,
+            wickShock: 0.78,
+            drift: 0.0010,
+            revert: 0.0032,
+            gapMult: 1.18,
+            gapTailBoost: 1.18,
+            ceilMult: 1.80,
+            floorMult: 2.10,
+            calmLimitFloor: 0.003,
+            calmLimitCeil: 0.003,
+            ftdShareCalm: 0.27,
+            ftdShareHot: 0.31,
+            ftdShareShock: 0.25,
+            timeoutCalm: 0.08,
+            timeoutHot: 0.05,
+            timeoutShock: 0.04,
+            ftdWeakShare: 0.53,
+            ftdEarlyShare: 0.22,
+            offsetEarly: 0.46,
+            offsetMid: 0.62,
+            offsetLate: 0.85,
+            failStrong: 0.43,
+            failWeak: 0.53,
+            failSlowProb: 0.62,
+            chopCalm: 0.16,
+            chopHot: 0.10,
+            chopShock: 0.06,
+            waveS: 0.28,
+            waveM: 0.64,
+            megaProb: 0.22,
+            smallBodyScale: 1.15,
+            hammerCut: 0.38,
+            shootCut: 0.46,
+            dojiCut: 0.60,
+            closeEqLowExtra: 0.0,
+            maruCut: 0.24
+        },
+        CHUNG: {
+            key: 'CHUNG',
+            label: 'Chứng',
+            baseVolMin: 6e6,
+            baseVolMax: 16e6,
+            minVolAbs: 300000,
+            startMin: 14.0,
+            startMax: 19.5,
+            normMin: 13.5,
+            normMax: 20.5,
+            anchor: 19.5,
+            lowGuard: 8.5,
+            highGuard: 33.0,
+            startCalmProb: 0.20,
+            calmDur: [14, 30],
+            hotDur: [32, 64],
+            shockDur: [10, 20],
+            calmToHot: 0.78,
+            hotToCalm: 0.32,
+            shockToCalm: 0.26,
+            bodyUpCalm: 1.10,
+            bodyUpHot: 1.24,
+            bodyUpShock: 1.30,
+            bodyDnCalm: 1.06,
+            bodyDnHot: 1.20,
+            bodyDnShock: 1.26,
+            flip: 0.02,
+            svNorm: 0.04,
+            dnSoft: 0.044,
+            dnSoftK: 0.88,
+            wickCalm: 0.88,
+            wickHot: 0.90,
+            wickShock: 0.94,
+            drift: 0.001,
+            revert: 0.02,
+            gapMult: 1.15,
+            gapTailBoost: 1.20,
+            ceilMult: 3.65,
+            floorMult: 3.45,
+            calmLimitFloor: 0.007,
+            calmLimitCeil: 0.008,
+            ftdShareCalm: 0.34,
+            ftdShareHot: 0.39,
+            ftdShareShock: 0.34,
+            timeoutCalm: 0.03,
+            timeoutHot: 0.02,
+            timeoutShock: 0.02,
+            ftdWeakShare: 0.27,
+            ftdEarlyShare: 0.35,
+            offsetEarly: 0.68,
+            offsetMid: 0.82,
+            offsetLate: 0.94,
+            failStrong: 0.66,
+            failWeak: 0.77,
+            failSlowProb: 0.38,
+            chopCalm: 0.06,
+            chopHot: 0.04,
+            chopShock: 0.03,
+            waveS: 0.50,
+            waveM: 0.84,
+            megaProb: 0.14,
+            smallBodyScale: 1.35,
+            hammerCut: 0.16,
+            shootCut: 0.38,
+            dojiCut: 0.54,
+            closeEqLowExtra: 0.08,
+            maruCut: 0.12,
+            levelUp: 0.01,
+            flatProb: 0.3,
+            failDryAfter: 1
+        },
+        THEP: {
+            key: 'THEP',
+            label: 'Thép',
+            baseVolMin: 8e6,
+            baseVolMax: 20e6,
+            minVolAbs: 400000,
+            startMin: 14.0,
+            startMax: 19.5,
+            normMin: 13.5,
+            normMax: 20.5,
+            anchor: 19.0,
+            lowGuard: 9.0,
+            highGuard: 33.0,
+            startCalmProb: 0.22,
+            calmDur: [16, 32],
+            hotDur: [32, 64],
+            shockDur: [9, 18],
+            calmToHot: 0.80,
+            hotToCalm: 0.32,
+            shockToCalm: 0.28,
+            bodyUpCalm: 1.12,
+            bodyUpHot: 1.24,
+            bodyUpShock: 1.28,
+            bodyDnCalm: 1.06,
+            bodyDnHot: 1.16,
+            bodyDnShock: 1.20,
+            flip: 0.02,
+            svNorm: 0.04,
+            dnSoft: 0.038,
+            dnSoftK: 0.84,
+            wickCalm: 0.84,
+            wickHot: 0.86,
+            wickShock: 0.90,
+            drift: 0.0012,
+            revert: 0.0034,
+            gapMult: 1.00,
+            gapTailBoost: 1.00,
+            ceilMult: 1.45,
+            floorMult: 1.48,
+            calmLimitFloor: 0.002,
+            calmLimitCeil: 0.002,
+            ftdShareCalm: 0.35,
+            ftdShareHot: 0.40,
+            ftdShareShock: 0.34,
+            timeoutCalm: 0.04,
+            timeoutHot: 0.03,
+            timeoutShock: 0.02,
+            ftdWeakShare: 0.33,
+            ftdEarlyShare: 0.30,
+            offsetEarly: 0.68,
+            offsetMid: 0.82,
+            offsetLate: 0.94,
+            failStrong: 0.56,
+            failWeak: 0.68,
+            failSlowProb: 0.44,
+            chopCalm: 0.09,
+            chopHot: 0.06,
+            chopShock: 0.04,
+            waveS: 0.42,
+            waveM: 0.78,
+            megaProb: 0.14,
+            smallBodyScale: 1.30,
+            hammerCut: 0.16,
+            shootCut: 0.36,
+            dojiCut: 0.52,
+            closeEqLowExtra: 0.08,
+            maruCut: 0.14
+        }
+    };
+
+    function getProfileConfig(profileKey) {
+        return STOCK_PROFILES[profileKey] || STOCK_PROFILES.BANK;
+    }
+
+    function pickVolTargetForRegime(regime) {
+        if (regime === 'CALM_INDEX') return rand(0.52, 0.86);
+        if (regime === 'SHOCK_CRISIS') return rand(1.35, 2.15);
+        return rand(0.98, 1.72);
+    }
+
+    function pickRegimeDuration(regime, prof) {
+        const p = prof || STOCK_PROFILES.BANK;
+        if (regime === 'CALM_INDEX') return randInt(p.calmDur[0], p.calmDur[1]);
+        if (regime === 'SHOCK_CRISIS') return randInt(p.shockDur[0], p.shockDur[1]);
+        return randInt(p.hotDur[0], p.hotDur[1]);
+    }
+
+    function createDirector(profileKey) {
+        const prof = getProfileConfig(profileKey || state.profile);
+        const startRegime = Math.random() < prof.startCalmProb ? 'CALM_INDEX' : 'HOT_HOSE';
+        const startVolMult = pickVolTargetForRegime(startRegime);
         return {
+            profile: prof,
+            regime: startRegime,
+            prevRegime: startRegime,
+            volState: 0,
+            rampTotal: 0,
+            rampLeft: 0,
+            regimeBarsLeft: pickRegimeDuration(startRegime, prof),
+            volRegimeMult: startVolMult,
+            volTargetMult: startVolMult,
             phase: 'DOWNTREND',
             phaseBarsLeft: randInt(4, 8),
+            driftMode: 'SLOW_UP',
+            driftAnchor: 0,
+            lastHandledSellBar: -9999,
             rallyOutcome: null,
             rallyTriggerOffset: 4,
             tradeOutcome: null,
             tradeBarsToAct: 4,
+            entryClose: 0,
             impulseBars: 6,
             sub: 'IMPULSE',
             subLen: 6,
             subBars: 0,
             legsLeft: 0,
+            isMegaWave: false,
+            waveTier: 'L',
             legBase: 0,
             legPeak: 0,
             shakeTarget: 0,
@@ -649,321 +907,623 @@ document.addEventListener('DOMContentLoaded', function () {
             kick: false,
             topBars: 0,
             topWarm: 4,
-            baseVol: rand(10e6, 18e6),
+            chopAnchor: 0,
+            chopCap: 0,
+            baseVol: rand(prof.baseVolMin, prof.baseVolMax),
             spec3Step: 0
         };
     }
 
-    function pickRallyOutcome(prevClose) {
+    function advanceDirectorRegime(dir, prevClose) {
+        const prof = dir.profile || STOCK_PROFILES.BANK;
+        // Hold the current regime through IMPULSE / SHAKE / BASE of an uptrend so multi-leg waves keep their amplitude (TOP and SHOCK may still switch)
+        const lockWave = dir.phase === 'IN_TRADE' && dir.tradeOutcome === 'UPTREND_TO_PP5' && dir.sub !== 'TOP' && dir.regime !== 'SHOCK_CRISIS';
+        if (!lockWave) dir.regimeBarsLeft--;
+        if (dir.regimeBarsLeft <= 0) {
+            const r = Math.random();
+            let next;
+            if (prevClose < prof.lowGuard * 0.78) {
+                next = r < 0.65 ? 'HOT_HOSE' : 'CALM_INDEX';
+            } else if (dir.regime === 'CALM_INDEX') {
+                next = r < prof.calmToHot ? 'HOT_HOSE' : 'SHOCK_CRISIS';
+            } else if (dir.regime === 'HOT_HOSE') {
+                next = r < prof.hotToCalm ? 'CALM_INDEX' : 'SHOCK_CRISIS';
+            } else {
+                next = r < prof.shockToCalm ? 'CALM_INDEX' : 'HOT_HOSE';
+            }
+            // Gradual hand-over: for the next bars each candle randomly uses the old regime with a decaying probability (crisis onset stays abrupt)
+            dir.prevRegime = dir.regime;
+            dir.regime = next;
+            dir.rampTotal = next === 'SHOCK_CRISIS' ? 2 : 8;
+            dir.rampLeft = dir.rampTotal;
+            dir.regimeBarsLeft = pickRegimeDuration(next, prof);
+            dir.volTargetMult = pickVolTargetForRegime(next);
+        }
+        // Persistent AR(1) volatility state (volatility clustering independent of the regime switch), multiplier applied to general bar amplitude
+        dir.volState = AMP_SV_PHI * dir.volState + AMP_SV_SIGMA * (rand(0, 1) + rand(0, 1) + rand(0, 1) - 1.5) * 2;
+        if (dir.volState > 1.0) dir.volState = 1.0;
+        if (dir.volState < -1.0) dir.volState = -1.0;
+        // Smooth O(1) mean-reverting liquidity regime drift in [0.55, 2.00] (paced slowly so MA_V20 tracks smoothly)
+        dir.volRegimeMult += (dir.volTargetMult - dir.volRegimeMult) * 0.035 + rand(-0.014, 0.014);
+        if (dir.volRegimeMult < 0.55) dir.volRegimeMult = 0.55;
+        if (dir.volRegimeMult > 2.00) dir.volRegimeMult = 2.00;
+    }
+
+    function sampleOvernightGapPct(regime, prof) {
+        const p = prof || STOCK_PROFILES.BANK;
         const r = Math.random();
-        if (prevClose < 10.0) {
-            if (r < 0.14) return 'DAY1_FAIL_BREAK';
-            if (r < 0.17) return 'DAY1_FAIL_TIMEOUT';
-            if (r < 0.67) return 'FTD_WEAK';
-            if (r < 0.79) return 'FTD_EARLY_STRONG';
-            return 'FTD_STRONG';
+        const mult = p.gapMult;
+        const tail = p.gapTailBoost;
+        let g;
+        if (regime === 'CALM_INDEX') {
+            const pMed = Math.max(0.70, 1 - 0.07 * tail);
+            const pBig = Math.max(pMed + 0.01, 1 - 0.008 * tail);
+            if (r < pMed) g = rand(-0.0038, 0.0040) * mult;
+            else if (r < pBig) g = (Math.random() < 0.52 ? 1 : -1) * rand(0.0055, 0.0125) * Math.min(1.5, mult);
+            else g = (Math.random() < 0.50 ? 1 : -1) * rand(0.0145, 0.0270) * Math.min(1.4, mult);
+        } else if (regime === 'SHOCK_CRISIS') {
+            const pMed = Math.max(0.45, 1 - 0.30 * Math.min(1.8, tail));
+            const pBig = Math.max(pMed + 0.05, 1 - 0.06 * Math.min(2.2, tail));
+            if (r < pMed) g = rand(-0.0080, 0.0080) * Math.min(1.7, mult);
+            else if (r < pBig) g = (Math.random() < 0.44 ? 1 : -1) * rand(0.0110, 0.0225) * Math.min(1.5, mult);
+            else g = (Math.random() < 0.42 ? 1 : -1) * rand(0.0220, 0.0560);
+        } else {
+            const pMed = Math.max(0.58, 1 - 0.12 * tail);
+            const pBig = Math.max(pMed + 0.02, 1 - 0.016 * tail);
+            if (r < pMed) g = rand(-0.0062, 0.0065) * Math.min(1.7, mult);
+            else if (r < pBig) g = (Math.random() < 0.53 ? 1 : -1) * rand(0.0085, 0.0185) * Math.min(1.45, mult);
+            else g = (Math.random() < 0.52 ? 1 : -1) * rand(0.0205, 0.0440);
         }
-        if (prevClose > 45.0) {
-            if (r < 0.40) return 'DAY1_FAIL_BREAK';
-            if (r < 0.45) return 'DAY1_FAIL_TIMEOUT';
-            if (r < 0.78) return 'FTD_WEAK';
-            if (r < 0.86) return 'FTD_EARLY_STRONG';
-            return 'FTD_STRONG';
+        return Math.max(-0.065, Math.min(0.065, g));
+    }
+
+    function pickRallyOutcome(prevClose, regime, prof) {
+        const p = prof || STOCK_PROFILES.BANK;
+        const r = Math.random();
+        let ftdShare;
+        let timeoutShare;
+        if (prevClose < p.lowGuard) {
+            ftdShare = Math.min(0.50, p.ftdShareHot + 0.08);
+            timeoutShare = p.timeoutHot;
+        } else if (prevClose > p.highGuard) {
+            ftdShare = Math.max(0.14, p.ftdShareCalm - 0.08);
+            timeoutShare = p.timeoutCalm;
+        } else if (regime === 'CALM_INDEX') {
+            ftdShare = p.ftdShareCalm;
+            timeoutShare = p.timeoutCalm;
+        } else if (regime === 'SHOCK_CRISIS') {
+            ftdShare = p.ftdShareShock;
+            timeoutShare = p.timeoutShock;
+        } else {
+            ftdShare = p.ftdShareHot;
+            timeoutShare = p.timeoutHot;
         }
-        if (r < 0.24) return 'DAY1_FAIL_BREAK';
-        if (r < 0.28) return 'DAY1_FAIL_TIMEOUT';
-        if (r < 0.72) return 'FTD_WEAK';
-        if (r < 0.82) return 'FTD_EARLY_STRONG';
+        const breakShare = Math.max(0.10, 1 - ftdShare - timeoutShare);
+        if (r < breakShare) return 'DAY1_FAIL_BREAK';
+        if (r < breakShare + timeoutShare) return 'DAY1_FAIL_TIMEOUT';
+        const f = (r - breakShare - timeoutShare) / Math.max(0.01, ftdShare);
+        if (f < p.ftdWeakShare) return 'FTD_WEAK';
+        if (f < p.ftdWeakShare + p.ftdEarlyShare) return 'FTD_EARLY_STRONG';
         return 'FTD_STRONG';
     }
 
-    function pickTradeOutcome(wasStrong, prevClose) {
-        let failProb = wasStrong ? 0.18 : 0.32;
-        if (prevClose < 10.0) failProb *= 0.45;
-        else if (prevClose > 45.0) failProb = Math.min(0.65, failProb + 0.25);
-        return Math.random() < failProb ? 'FTD_FAIL' : 'UPTREND_TO_PP5';
+    function pickRallyOffset(isSpecial, regime, prof) {
+        const p = prof || STOCK_PROFILES.BANK;
+        const r = Math.random();
+        const maxLate = isSpecial ? 21 : 22;
+        if (r < p.offsetEarly) return isSpecial ? randInt(2, 5) : randInt(3, 6);
+        if (r < p.offsetMid) return randInt(7, 9);
+        if (r < p.offsetLate) return randInt(10, 15);
+        return randInt(16, maxLate);
+    }
+
+    function pickTradeOutcome(wasStrong, prevClose, regime, prof) {
+        const p = prof || STOCK_PROFILES.BANK;
+        let failProb = wasStrong ? p.failStrong : p.failWeak;
+        if (regime === 'SHOCK_CRISIS') failProb += 0.06;
+        else if (regime === 'CALM_INDEX') failProb -= 0.03;
+        if (prevClose < p.lowGuard) failProb *= 0.65;
+        else if (prevClose > p.highGuard) failProb = Math.min(0.86, failProb + 0.14);
+
+        if (Math.random() < failProb) {
+            return Math.random() < p.failSlowProb ? 'FTD_FAIL_SLOW' : 'FTD_FAIL_FAST';
+        }
+        const chopProb = regime === 'CALM_INDEX'
+            ? p.chopCalm
+            : (regime === 'SHOCK_CRISIS' ? p.chopShock : p.chopHot);
+        if (prevClose >= p.lowGuard && Math.random() < chopProb) {
+            return 'CHOP_TO_PP5';
+        }
+        return 'UPTREND_TO_PP5';
+    }
+
+    function computeCurrentRefLow(bars, prevIdx, lastSellBar) {
+        const nextIdx = prevIdx + 1;
+        const startLook = (lastSellBar >= 0 && (nextIdx - lastSellBar < 30))
+            ? lastSellBar
+            : Math.max(0, nextIdx - 29);
+        let refLow = bars[startLook].l;
+        for (let k = startLook + 1; k <= prevIdx; k++) {
+            if (bars[k].l < refLow) refLow = bars[k].l;
+        }
+        return refLow;
     }
 
     function planNextCandle(bars, signals, dir) {
+        const prof = dir.profile || STOCK_PROFILES.BANK;
         const prev = bars[bars.length - 1];
         const prevIdx = bars.length - 1;
         const meta = signals.meta;
         const ma50 = signals.MA50[prevIdx];
         const maV20 = signals.MA_V20[prevIdx] || dir.baseVol;
+
+        advanceDirectorRegime(dir, prev.c);
+        let regime = dir.regime;
+        if (dir.rampLeft > 0) {
+            if (Math.random() < dir.rampLeft / (dir.rampTotal + 1)) regime = dir.prevRegime;
+            dir.rampLeft--;
+        }
+        const isCalm = regime === 'CALM_INDEX';
+        const isShock = regime === 'SHOCK_CRISIS';
+        const isHot = regime === 'HOT_HOSE';
+
         const baseVol = dir.baseVol;
-        const volRef = 0.35 * maV20 + 0.65 * baseVol;
-        const maxSurgeVol = Math.round(baseVol * 3.6);
+        const minVolAbs = prof.minVolAbs || 200000;
+        const effBaseVol = baseVol * dir.volRegimeMult;
+        // Blend MA_V20 and effBaseVol evenly so volume never deflates to 0 nor jumps 2x on quiet bars
+        const rawVolRef = 0.50 * maV20 + 0.50 * effBaseVol;
+        const volRef = Math.max(maV20 * 0.80, Math.min(maV20 * 1.25, rawVolRef));
+        const maxBarVolCap = isCalm
+            ? Math.round(Math.min(maV20 * 2.12, baseVol * 4.5))
+            : Math.round(Math.min(maV20 * 2.50, baseVol * 5.0));
+        const maxSurgeVol = Math.max(Math.round(maV20 * 1.38), maxBarVolCap);
+        const minDryVolFloor = Math.max(minVolAbs, Math.round(Math.max(effBaseVol * 0.45, maV20 * 0.48)));
+
+        const dryVol = function (avoidAbovePrev, lowMult, highMult) {
+            let v = Math.round(volRef * rand(Math.max(0.60, lowMult || 0.62), Math.max(0.86, highMult || 0.90)));
+            if (avoidAbovePrev && prev.v > minDryVolFloor) {
+                const capBelowPrev = Math.round(prev.v * rand(0.85, 0.96));
+                if (capBelowPrev < v) v = capBelowPrev;
+            }
+            if (v < minDryVolFloor) {
+                v = avoidAbovePrev
+                    ? Math.max(Math.round(maV20 * 0.45), Math.min(minDryVolFloor, Math.max(minVolAbs, prev.v - 5000)))
+                    : Math.round(Math.max(minDryVolFloor, maV20 * rand(0.50, 0.66)));
+            }
+            return Math.max(minVolAbs, v);
+        };
+
         const surgeVol = function (prevMin, prevMax, maMin, maMax) {
             const raw = Math.max(prev.v * rand(prevMin, prevMax), maV20 * rand(maMin, maMax));
-            if (raw <= maxSurgeVol) return Math.round(raw);
-            // Keep strict > prev.v and > maV20 when needed for FTD/PP without exponential compounding
-            const minRequired = Math.max(prev.v * 1.04, maV20 * 1.06);
-            return Math.round(Math.min(Math.max(maxSurgeVol, minRequired), baseVol * 4.5));
+            const capped = Math.min(raw, maxSurgeVol);
+            // Keep strict > prev.v and > maV20 when needed for FTD/PP without exponential compounding or unrealistic spikes
+            const prevStep = prev.v > baseVol * 3.8 ? (prev.v + 5000) : (prev.v * 1.04);
+            const minRequired = Math.max(prevStep, maV20 * 1.05);
+            if (capped >= minRequired) return Math.round(capped);
+            const hardCap = Math.round(Math.min(maV20 * (isCalm ? 2.22 : 2.65), baseVol * 5.2));
+            return Math.round(Math.min(Math.max(maxSurgeVol, minRequired), Math.max(hardCap, minRequired)));
         };
+
         const ceilP = calcCeilPrice(prev.c);
         const floorP = calcFloorPrice(prev.c);
         let limitMode = 0; // 1 = ceiling (+7%), -1 = floor (-7%), 0 = normal
 
-        let open = clampToLimit(prev.c * (1 + rand(-0.008, 0.008)), floorP, ceilP);
+        let open = clampToLimit(prev.c * (1 + sampleOvernightGapPct(regime, prof)), floorP, ceilP);
         let close = open;
         let high = open;
         let low = open;
-        let vol = Math.round(volRef * rand(0.60, 1.10));
+        let vol = Math.round(volRef * rand(isCalm ? 0.72 : 0.66, isCalm ? 1.06 : 1.12));
         let guardLowFloor = floorP;
         let preserveUpperHalfClose = false;
         let isTightBase = false;
+        let skipShapeStyle = false;
+        let preserveTrueGap = false;
+        let mustKeepVolAbovePrev = false;
+        let isWeakFtdBar = false;
 
         // Detect near MA50 zone (hard resistance / support)
-        const nearMA50 = Number.isFinite(ma50) && Math.abs(prev.c - ma50) / ma50 <= 0.020;
+        const nearMA50 = Number.isFinite(ma50) && Math.abs(prev.c - ma50) / ma50 <= (isCalm ? 0.014 : 0.020);
         const belowMA50 = Number.isFinite(ma50) && prev.c < ma50;
 
         if (!meta.inTrade) {
-            // Case A: We have an active valid Day 1 and not yet broken
+            // Case A: Active valid Day 1 and not yet broken
             if (meta.activeDay1Bar >= 0 && !meta.daTungThungDay) {
                 const barsSinceD1 = (prevIdx + 1) - meta.activeDay1Bar;
                 if (dir.phase !== 'RALLY_ATTEMPT') {
                     dir.phase = 'RALLY_ATTEMPT';
-                    dir.rallyOutcome = pickRallyOutcome(prev.c);
+                    dir.rallyOutcome = pickRallyOutcome(prev.c, regime, prof);
                     if (dir.rallyOutcome === 'FTD_EARLY_STRONG') {
                         dir.rallyTriggerOffset = meta.activeDay1IsSpecial ? 1 : 2;
                     } else if (dir.rallyOutcome === 'FTD_WEAK' || dir.rallyOutcome === 'FTD_STRONG') {
-                        dir.rallyTriggerOffset = meta.activeDay1IsSpecial ? randInt(2, 5) : randInt(3, 6);
+                        dir.rallyTriggerOffset = pickRallyOffset(meta.activeDay1IsSpecial, regime, prof);
                     } else if (dir.rallyOutcome === 'DAY1_FAIL_BREAK') {
-                        dir.rallyTriggerOffset = randInt(1, 4);
+                        dir.rallyTriggerOffset = isCalm ? randInt(1, 7) : randInt(1, 4);
                     } else {
                         // DAY1_FAIL_TIMEOUT: exceeds 24-bar (or 23-bar special) FTD window
                         dir.rallyTriggerOffset = 26;
                     }
                 }
 
-                const minSafeLow = roundPrice(meta.activeDay1Low * 1.003);
+                const minSafeLow = Math.max(roundPrice(meta.activeDay1Low + 0.05), roundPrice(meta.activeDay1Low * 1.003));
 
                 if (dir.rallyOutcome === 'DAY1_FAIL_BREAK' && barsSinceD1 >= dir.rallyTriggerOffset) {
-                    // Break below Day 1 low -> cancels blue arrow! (~14% floor -7% washout)
-                    if (prev.c >= 7.5 && floorP < meta.activeDay1Low && Math.random() < 0.14) {
-                        open = clampToLimit(prev.c * rand(0.988, 1.004), floorP, ceilP);
+                    let day1BreakPending = false;
+                    skipShapeStyle = true;
+                    mustKeepVolAbovePrev = true;
+                    const floorProb = Math.min(0.45, isCalm ? prof.calmLimitFloor : ((isShock ? 0.09 : 0.03) * prof.floorMult));
+                    if (prev.c >= 7.5 && floorP < meta.activeDay1Low && Math.random() < floorProb) {
+                        open = clampToLimit(prev.c * rand(isShock ? 0.962 : 0.985, 1.002), floorP, ceilP);
                         low = floorP;
                         close = floorP;
-                        high = clampToLimit(Math.max(open, prev.c * rand(0.996, 1.010)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, prev.c * rand(0.994, 1.008)), floorP, ceilP);
                         vol = surgeVol(1.18, 1.48, 1.30, 1.85);
                         limitMode = -1;
                     } else {
-                        const breakLow = clampToLimit(meta.activeDay1Low * rand(0.962, 0.992), floorP, ceilP);
-                        low = breakLow;
-                        close = clampToLimit(Math.min(meta.activeDay1Low * rand(0.970, 0.995), open * 0.982), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.005, 1.016), floorP, ceilP);
-                        vol = surgeVol(1.05, 1.28, 1.02, 1.38);
+                        if (floorP >= meta.activeDay1Low) {
+                            // The +-7% floor sits above Day 1 low, so this bar cannot break it: fade toward Day 1 low and keep the break pending
+                            // (breaking Day 1 low on a later bar), instead of flipping to DOWNTREND with Day 1 still intact (re-rolled FTD)
+                            skipShapeStyle = false;
+                            mustKeepVolAbovePrev = false;
+                            const fadeFloor = Math.max(floorP, minSafeLow);
+                            guardLowFloor = fadeFloor;
+                            open = clampToLimit(Math.max(fadeFloor, open), floorP, ceilP);
+                            close = clampToLimit(Math.max(fadeFloor, prev.c * (1 - rand(isCalm ? 0.006 : 0.014, isCalm ? 0.016 : 0.032))), floorP, ceilP);
+                            low = clampToLimit(Math.max(fadeFloor, Math.min(open, close) * rand(0.992, 0.998)), floorP, ceilP);
+                            high = clampToLimit(Math.max(open, close) * rand(1.002, 1.010), floorP, ceilP);
+                            vol = Math.round(volRef * rand(0.84, 1.18));
+                            day1BreakPending = true;
+                        } else {
+                            const wantGapBreak = !isCalm && floorP < prev.l - 0.10 && Math.random() < (isShock ? 0.22 : 0.09);
+                            if (wantGapBreak) {
+                                open = clampToLimit(Math.min(prev.l - 0.05, prev.c * rand(0.955, 0.982)), floorP, ceilP);
+                            }
+                            const breakLow = clampToLimit(Math.min(meta.activeDay1Low - 0.05, meta.activeDay1Low * rand(isCalm ? 0.986 : (isShock ? 0.962 : 0.975), 0.996)), floorP, ceilP);
+                            low = breakLow;
+                            close = clampToLimit(Math.min(meta.activeDay1Low - 0.05, Math.max(low, open * rand(0.982, 0.996))), floorP, ceilP);
+                            if (wantGapBreak && Math.random() < 0.58 && Math.max(open, close) <= prev.l - 0.05) {
+                                high = clampToLimit(Math.min(prev.l - 0.05, Math.max(open, close) * rand(1.000, 1.006)), floorP, ceilP);
+                                preserveTrueGap = true;
+                            } else {
+                                high = clampToLimit(Math.max(open, close) * rand(1.003, 1.014), floorP, ceilP);
+                            }
+                            vol = surgeVol(1.05, 1.28, 1.02, 1.38);
+                        }
                     }
-                    dir.phase = 'DOWNTREND';
-                    dir.phaseBarsLeft = prev.c > 35 ? randInt(5, 9) : randInt(3, 6);
+                    if (!day1BreakPending) {
+                        dir.phase = 'DOWNTREND';
+                        dir.phaseBarsLeft = prev.c > prof.highGuard * 0.9 ? randInt(5, 9) : randInt(3, 7);
+                    }
                 } else if (dir.rallyOutcome === 'FTD_EARLY_STRONG' && barsSinceD1 === dir.rallyTriggerOffset) {
-                    // Early FTD (Day 3): +3.2% to +7% ceiling (~20% ceiling), Vol > prev & > MA_V20 -> Violet
                     guardLowFloor = minSafeLow;
                     preserveUpperHalfClose = true;
-                    if (Math.random() < 0.20) {
-                        open = clampToLimit(prev.c * rand(1.000, 1.016), floorP, ceilP);
-                        low = clampToLimit(Math.max(minSafeLow, Math.min(open, prev.c * rand(0.993, 1.005))), floorP, ceilP);
+                    skipShapeStyle = true;
+                    mustKeepVolAbovePrev = true;
+                    const ceilProb = Math.min(0.48, isCalm ? prof.calmLimitCeil : ((isShock ? 0.08 : 0.05) * prof.ceilMult));
+                    if (Math.random() < ceilProb) {
+                        open = clampToLimit(Math.max(minSafeLow, prev.c * rand(1.000, 1.024)), floorP, ceilP);
+                        low = clampToLimit(Math.max(minSafeLow, Math.min(open, prev.c * rand(0.995, 1.012))), floorP, ceilP);
                         close = ceilP;
                         high = ceilP;
                         vol = surgeVol(1.22, 1.55, 1.40, 1.95);
                         limitMode = 1;
                     } else {
-                        close = clampToLimit(prev.c * rand(1.032, 1.052), floorP, ceilP);
-                        low = clampToLimit(Math.max(minSafeLow, Math.min(open, prev.c * rand(0.992, 1.004))), floorP, ceilP);
-                        high = clampToLimit(close * rand(1.003, 1.012), floorP, ceilP);
-                        vol = surgeVol(1.15, 1.42, 1.30, 1.72);
+                        const wantGapUp = ceilP > prev.h + 0.15 && Math.random() < (isCalm ? 0.06 : 0.11);
+                        close = clampToLimit(prev.c * rand(isCalm ? 1.031 : 1.033, isCalm ? 1.042 : 1.054), floorP, ceilP);
+                        if (close < prev.c * 1.03 && roundPrice(close + 0.05) <= ceilP) close = roundPrice(close + 0.05);
+                        if (wantGapUp) {
+                            open = clampToLimit(Math.min(close, Math.max(prev.h + 0.05, prev.c * rand(1.014, 1.028))), floorP, ceilP);
+                            low = clampToLimit(Math.max(minSafeLow, Math.min(open, Math.max(prev.h + 0.05, open * 0.997))), floorP, ceilP);
+                            preserveTrueGap = low > prev.h;
+                        } else {
+                            open = clampToLimit(Math.max(minSafeLow, open), floorP, ceilP);
+                            low = clampToLimit(Math.max(minSafeLow, Math.min(open, prev.c * rand(0.993, 1.004))), floorP, ceilP);
+                        }
+                        high = clampToLimit(close * rand(1.000, 1.010), floorP, ceilP);
+                        vol = surgeVol(1.15, 1.42, 1.32, 1.72);
                     }
                 } else if (dir.rallyOutcome === 'FTD_STRONG' && barsSinceD1 >= dir.rallyTriggerOffset) {
-                    // Standard Strong FTD (Violet if day1Bounce >= 2.0%), ~16% ceiling (+7%)
                     guardLowFloor = minSafeLow;
                     preserveUpperHalfClose = true;
-                    if (Math.random() < 0.16) {
-                        open = clampToLimit(prev.c * rand(0.998, 1.014), floorP, ceilP);
-                        low = clampToLimit(Math.max(minSafeLow, Math.min(open, prev.c * rand(0.993, 1.004))), floorP, ceilP);
+                    skipShapeStyle = true;
+                    mustKeepVolAbovePrev = true;
+                    const ceilProb = Math.min(0.45, isCalm ? prof.calmLimitCeil : ((isShock ? 0.07 : 0.04) * prof.ceilMult));
+                    if (Math.random() < ceilProb) {
+                        open = clampToLimit(Math.max(minSafeLow, prev.c * rand(0.998, 1.022)), floorP, ceilP);
+                        low = clampToLimit(Math.max(minSafeLow, Math.min(open, prev.c * rand(0.994, 1.008))), floorP, ceilP);
                         close = ceilP;
                         high = ceilP;
                         vol = surgeVol(1.20, 1.52, 1.38, 1.90);
                         limitMode = 1;
                     } else {
-                        close = clampToLimit(prev.c * rand(1.024, 1.050), floorP, ceilP);
-                        low = clampToLimit(Math.max(minSafeLow, Math.min(open, prev.c * rand(0.992, 1.004))), floorP, ceilP);
-                        high = clampToLimit(close * rand(1.003, 1.010), floorP, ceilP);
-                        if (close <= (high + low) / 2) high = clampToLimit(close * 1.003, floorP, ceilP);
-                        vol = surgeVol(1.14, 1.38, 1.28, 1.65);
+                        const wantGapUp = ceilP > prev.h + 0.15 && Math.random() < (isCalm ? 0.05 : 0.10);
+                        close = clampToLimit(prev.c * rand(isCalm ? 1.021 : 1.024, isCalm ? 1.034 : 1.052), floorP, ceilP);
+                        if (close < prev.c * 1.02 && roundPrice(close + 0.05) <= ceilP) close = roundPrice(close + 0.05);
+                        if (wantGapUp) {
+                            open = clampToLimit(Math.min(close, Math.max(prev.h + 0.05, prev.c * rand(1.012, 1.026))), floorP, ceilP);
+                            low = clampToLimit(Math.max(minSafeLow, Math.min(open, Math.max(prev.h + 0.05, open * 0.997))), floorP, ceilP);
+                            preserveTrueGap = low > prev.h;
+                        } else {
+                            open = clampToLimit(Math.max(minSafeLow, open), floorP, ceilP);
+                            low = clampToLimit(Math.max(minSafeLow, Math.min(open, prev.c * rand(0.993, 1.004))), floorP, ceilP);
+                        }
+                        high = clampToLimit(close * rand(1.000, 1.009), floorP, ceilP);
+                        if (close <= (high + low) / 2) high = clampToLimit(close + 0.05, floorP, ceilP);
+                        if (close <= (high + low) / 2) high = close;
+                        vol = surgeVol(1.14, 1.38, 1.32, 1.68);
                     }
                 } else if (dir.rallyOutcome === 'FTD_WEAK' && barsSinceD1 >= dir.rallyTriggerOffset) {
-                    // Standard Weak FTD (Green): >= 1.5% & V > prevV & V > MA_V20, strictly guarded against Violet upgrade
                     guardLowFloor = minSafeLow;
+                    skipShapeStyle = true;
+                    mustKeepVolAbovePrev = true;
+                    isWeakFtdBar = true;
+                    open = clampToLimit(Math.max(minSafeLow, open), floorP, ceilP);
                     const canLowVolStrongPrice = Math.max(prev.v, maV20) < maV20 * 1.16;
                     if (canLowVolStrongPrice && Math.random() < 0.35) {
-                        // Price >= +2.0% but Volume < 1.25 * MA_V20 -> VolThrust = 0 -> guaranteed FTD Green
-                        close = clampToLimit(prev.c * rand(1.020, 1.032), floorP, ceilP);
+                        close = clampToLimit(prev.c * rand(1.020, isCalm ? 1.026 : 1.032), floorP, ceilP);
+                        if (close < prev.c * 1.015 && roundPrice(close + 0.05) <= ceilP) close = roundPrice(close + 0.05);
                         const minV = Math.max(prev.v * 1.04, maV20 * 1.05);
-                        const maxV = Math.max(minV, Math.floor(maV20 * 1.22));
+                        const maxV = Math.max(minV, Math.floor(maV20 * 1.21));
                         vol = Math.round(rand(minV, maxV));
                     } else {
-                        // Price strictly in [1.5%, 2.0%) -> PriceThrust = 0 -> guaranteed FTD Green
                         let weakClose = clampToLimit(prev.c * rand(1.0155, 1.0194), floorP, ceilP);
+                        if (weakClose < prev.c * 1.015 && roundPrice(weakClose + 0.05) <= ceilP) {
+                            weakClose = roundPrice(weakClose + 0.05);
+                        }
                         if (weakClose >= prev.c * 1.02 && roundPrice(weakClose - 0.05) >= prev.c * 1.015) {
                             weakClose = roundPrice(weakClose - 0.05);
                         }
                         close = weakClose;
                         vol = Math.round(Math.max(prev.v * rand(1.05, 1.18), maV20 * rand(1.06, 1.20)));
                     }
-                    low = clampToLimit(Math.max(minSafeLow, Math.min(open, prev.c * rand(0.992, 1.003))), floorP, ceilP);
-                    high = clampToLimit(close * rand(1.005, 1.016), floorP, ceilP);
-                    // Extra guard if 0.05 step rounding pushed close >= 2.0% with high prev.v: upper wick keeps PriceThrust=0
+                    low = clampToLimit(Math.max(minSafeLow, Math.min(open, prev.c * rand(0.993, 1.003))), floorP, ceilP);
+                    high = clampToLimit(close * rand(1.003, 1.014), floorP, ceilP);
                     if (close >= prev.c * 1.02 && vol >= maV20 * 1.23) {
                         high = clampToLimit(Math.max(high, 2 * close - low + 0.05), floorP, ceilP);
                     }
                 } else {
-                    // Intermediate rally attempt / timeout box: 55% tight dry-up base, 45% shakeout swing (no accidental FTD)
+                    // Intermediate rally attempt / W-bottom retest / 24-bar timeout box (supports late Day 7..22 FTDs)
                     guardLowFloor = minSafeLow;
-                    const tightRoll = dir.rallyOutcome === 'DAY1_FAIL_TIMEOUT' ? 0.50 : 0.55;
+                    open = clampToLimit(Math.max(minSafeLow, open), floorP, ceilP);
+                    const boxTarget = meta.activeDay1Low * (dir.rallyOutcome === 'DAY1_FAIL_BREAK' ? (isCalm ? 1.010 : 1.016) : (isCalm ? 1.026 : 1.040));
+                    const driftPull = (boxTarget - prev.c) / prev.c * 0.24;
+                    const tightRoll = isCalm ? 0.72 : (dir.rallyOutcome === 'DAY1_FAIL_TIMEOUT' ? 0.54 : 0.55);
                     if (Math.random() < tightRoll) {
                         isTightBase = true;
-                        const pct = rand(-0.010, 0.010);
-                        close = clampToLimit(Math.max(minSafeLow * 1.004, prev.c * (1 + pct)), floorP, ceilP);
-                        low = clampToLimit(Math.max(minSafeLow, Math.min(open, close) * rand(0.991, 0.998)), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.003, 1.010), floorP, ceilP);
-                        vol = Math.round(Math.min(maV20 * rand(0.50, 0.80), baseVol * rand(0.45, 0.78)));
+                        const span = isCalm ? 0.0048 : 0.0095;
+                        const pct = Math.max(-0.010, Math.min(0.010, rand(-span, span) + driftPull));
+                        close = clampToLimit(Math.max(minSafeLow, prev.c * (1 + pct)), floorP, ceilP);
+                        low = clampToLimit(Math.max(minSafeLow, Math.min(open, close) * rand(isCalm ? 0.996 : 0.992, 0.999)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.001, isCalm ? 1.005 : 1.009), floorP, ceilP);
+                        vol = dryVol(false, 0.54, 0.80);
                     } else {
-                        const upBias = Math.random() < 0.52;
-                        let pct = upBias ? rand(0.011, 0.026) : rand(-0.026, -0.011);
+                        const upBias = prev.c < boxTarget ? (Math.random() < 0.62) : (Math.random() < 0.38);
+                        let pct = isCalm
+                            ? (upBias ? rand(0.004, 0.012) : rand(-0.012, -0.004))
+                            : (upBias ? rand(0.009, 0.023) : rand(-0.024, -0.009));
                         if (nearMA50) {
-                            if (belowMA50 && Math.random() < 0.55) {
-                                pct = rand(-0.028, -0.012);
-                            } else if (!belowMA50 && Math.random() < 0.55) {
-                                pct = rand(0.012, 0.026);
-                            }
+                            if (belowMA50 && Math.random() < 0.55) pct = isCalm ? rand(-0.013, -0.005) : rand(-0.026, -0.011);
+                            else if (!belowMA50 && Math.random() < 0.55) pct = isCalm ? rand(0.005, 0.012) : rand(0.011, 0.024);
                         }
-                        close = clampToLimit(Math.max(minSafeLow * 1.005, prev.c * (1 + pct)), floorP, ceilP);
-                        low = clampToLimit(Math.max(minSafeLow, Math.min(open, close) * rand(0.986, 0.996)), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.006, 1.016), floorP, ceilP);
-                        if (close >= prev.c * 1.012) {
-                            // Keep vol strictly below prev.v and MA_V20 so FTD_Candle stays false
-                            vol = Math.round(Math.min(prev.v * rand(0.68, 0.90), maV20 * rand(0.58, 0.85), baseVol * rand(0.58, 0.95)));
-                        } else {
-                            vol = Math.round(volRef * rand(0.55, 0.95));
+                        close = clampToLimit(Math.max(minSafeLow, prev.c * (1 + pct)), floorP, ceilP);
+                        low = clampToLimit(Math.max(minSafeLow, Math.min(open, close) * rand(isCalm ? 0.993 : 0.987, 0.998)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.003, isCalm ? 1.008 : 1.015), floorP, ceilP);
+                        vol = dryVol(false, 0.60, 0.92);
+                    }
+                    if (close >= prev.c * 1.014) {
+                        // Keep strictly below MA_V20 (sufficient to prevent premature FTD without crushing volume below 0.5x MA_V20)
+                        vol = Math.round(Math.min(maV20 * rand(0.62, 0.88), volRef * rand(0.62, 0.90)));
+                        if (vol >= Math.min(prev.v, maV20) && vol >= maV20 * 0.95) {
+                            vol = Math.max(minDryVolFloor, Math.round(maV20 * 0.88));
+                        }
+                        if (vol >= maV20) {
+                            close = clampToLimit(Math.max(minSafeLow, roundPrice(prev.c * 1.012)), floorP, ceilP);
                         }
                     }
                 }
             } else {
-                // Case B: No valid Day 1 -> Downtrend until creating a fresh Day 1
-                if (dir.phase !== 'DOWNTREND' && dir.phase !== 'DAY1_SPEC2' && dir.phase !== 'DAY1_SPEC3') {
+                // Case B: Out-of-trade & no active Day 1 -> DRIFT_NO_FTD (quiet bull/sideways) OR DOWNTREND to fresh Day 1
+                if (meta.lastSellBar >= 0 && dir.lastHandledSellBar !== meta.lastSellBar) {
+                    dir.lastHandledSellBar = meta.lastSellBar;
+                    const driftProb = (prev.c <= 52.0)
+                        ? (isCalm ? 0.40 : (isHot ? 0.22 : 0.0))
+                        : 0.0;
+                    if (Math.random() < driftProb) {
+                        dir.phase = 'DRIFT_NO_FTD';
+                        dir.driftMode = (prev.c < 45.0 && Math.random() < 0.64) ? 'SLOW_UP' : 'SIDEWAYS';
+                        // SLOW_UP runs 31..55 bars so LLV30 rides up with the bull drift (>30 bars past lastSellBar)
+                        dir.phaseBarsLeft = dir.driftMode === 'SLOW_UP' ? randInt(31, 55) : randInt(16, 42);
+                        dir.driftAnchor = prev.c;
+                    } else {
+                        dir.phase = 'DOWNTREND';
+                        dir.phaseBarsLeft = prev.c > 38 ? randInt(6, 11) : randInt(4, 8);
+                    }
+                } else if (
+                    dir.phase !== 'DOWNTREND' &&
+                    dir.phase !== 'DRIFT_NO_FTD' &&
+                    dir.phase !== 'DAY1_SPEC2' &&
+                    dir.phase !== 'DAY1_SPEC3'
+                ) {
                     dir.phase = 'DOWNTREND';
-                    dir.phaseBarsLeft = prev.c > 35 ? randInt(6, 10) : randInt(4, 7);
+                    dir.phaseBarsLeft = prev.c > 38 ? randInt(6, 10) : randInt(4, 8);
+                }
+
+                if (dir.phase === 'DRIFT_NO_FTD') {
+                    if (dir.phaseBarsLeft > 0) {
+                        dir.phaseBarsLeft--;
+                        const curRefLow = computeCurrentRefLow(bars, prevIdx, meta.lastSellBar);
+                        const safeNoD1 = Math.min(ceilP, Math.max(floorP, roundPrice(curRefLow + 0.05)));
+                        guardLowFloor = safeNoD1;
+                        open = clampToLimit(Math.max(safeNoD1, open), floorP, ceilP);
+
+                        const barsSinceSell = meta.lastSellBar >= 0 ? ((prevIdx + 1) - meta.lastSellBar) : 99;
+                        let pct;
+                        if (barsSinceSell <= 2) {
+                            isTightBase = true;
+                            pct = rand(-0.004, 0.004);
+                        } else if (dir.driftMode === 'SLOW_UP') {
+                            const upRoll = Math.random();
+                            if (upRoll < 0.40) {
+                                isTightBase = true;
+                                pct = rand(-0.0035, 0.0050);
+                            } else if (upRoll < 0.74) {
+                                pct = isCalm ? rand(0.0045, 0.0135) : rand(0.0065, 0.0195);
+                            } else {
+                                pct = isCalm ? rand(-0.0070, -0.0015) : rand(-0.0110, -0.0025);
+                            }
+                        } else {
+                            isTightBase = Math.random() < 0.62;
+                            const pull = (dir.driftAnchor * 1.015 - prev.c) / prev.c * 0.25;
+                            const span = isCalm ? 0.0065 : 0.0115;
+                            pct = Math.max(-0.016, Math.min(0.016, rand(-span, span) + pull));
+                        }
+                        close = clampToLimit(Math.max(safeNoD1, prev.c * (1 + pct)), floorP, ceilP);
+                        if (barsSinceSell <= 2 && meta.lastSellBar >= 0) {
+                            const maxNoSpec = roundPrice(bars[meta.lastSellBar].l * 1.017);
+                            if (close > maxNoSpec && maxNoSpec >= safeNoD1) {
+                                close = clampToLimit(maxNoSpec, floorP, ceilP);
+                            }
+                        }
+                        low = clampToLimit(Math.max(safeNoD1, Math.min(open, close) * rand(0.995, 0.999)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.001, isCalm ? 1.006 : 1.011), floorP, ceilP);
+                        vol = Math.round(volRef * rand(isTightBase ? 0.50 : 0.65, isTightBase ? 0.82 : 1.05));
+                    } else {
+                        dir.phase = 'DOWNTREND';
+                        // After SLOW_UP (>30 bars), a shallow 2-4 bar pullback creates a higher-low Day 1 preserving the rally
+                        dir.phaseBarsLeft = dir.driftMode === 'SLOW_UP' ? randInt(2, 4) : randInt(4, 8);
+                    }
                 }
 
                 if (dir.phase === 'DAY1_SPEC2') {
-                    // Second bar of 2-bar special Day 1: bounce >= 2.0% from prev.l
+                    skipShapeStyle = true;
                     low = clampToLimit(prev.l * rand(1.002, 1.012), floorP, ceilP);
-                    close = clampToLimit(Math.max(prev.c * 1.016, prev.l * rand(1.024, 1.045)), floorP, ceilP);
-                    high = clampToLimit(close * rand(1.004, 1.015), floorP, ceilP);
+                    close = clampToLimit(Math.max(prev.c * 1.015, prev.l * rand(1.023, isCalm ? 1.034 : 1.045)), floorP, ceilP);
+                    high = clampToLimit(close * rand(1.002, 1.012), floorP, ceilP);
                     vol = Math.round(volRef * rand(0.85, 1.28));
                     dir.phase = 'RALLY_ATTEMPT';
                 } else if (dir.phase === 'DAY1_SPEC3') {
+                    skipShapeStyle = true;
                     dir.spec3Step++;
                     if (dir.spec3Step === 1) {
-                        // Middle bar: holds above prev.l, tight pause
                         isTightBase = true;
                         low = clampToLimit(prev.l * rand(1.002, 1.010), floorP, ceilP);
-                        close = clampToLimit(prev.c * rand(0.990, 1.006), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.004, 1.012), floorP, ceilP);
+                        close = clampToLimit(prev.c * rand(0.992, 1.005), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.002, 1.009), floorP, ceilP);
                         vol = Math.round(volRef * rand(0.52, 0.85));
                     } else {
-                        // Bar 3: bounces >= 2.0% from L[i-2]
                         const baseL = bars[prevIdx - 1].l;
                         low = clampToLimit(baseL * rand(1.003, 1.014), floorP, ceilP);
-                        close = clampToLimit(Math.max(prev.c * 1.015, baseL * rand(1.024, 1.045)), floorP, ceilP);
-                        high = clampToLimit(close * rand(1.004, 1.015), floorP, ceilP);
+                        close = clampToLimit(Math.max(prev.c * 1.014, baseL * rand(1.023, isCalm ? 1.034 : 1.045)), floorP, ceilP);
+                        high = clampToLimit(close * rand(1.002, 1.012), floorP, ceilP);
                         vol = Math.round(volRef * rand(0.85, 1.28));
                         dir.phase = 'RALLY_ATTEMPT';
                         dir.spec3Step = 0;
                     }
-                } else if (dir.phaseBarsLeft > 0) {
+                } else if (dir.phase === 'DOWNTREND' && dir.phaseBarsLeft > 0) {
                     dir.phaseBarsLeft--;
-                    // Downtrend bar: realistic drops (-4.2%..-1.0%), ~9% floor -7%, occasional pause/bounce
                     const dtRoll = Math.random();
-                    let pct = dtRoll < 0.18
-                        ? rand(0.010, 0.028)
-                        : (dtRoll < 0.34 ? rand(-0.010, 0.004) : rand(-0.042, -0.012));
+                    let pct;
+                    if (isCalm) {
+                        pct = dtRoll < 0.30
+                            ? rand(0.002, 0.009)
+                            : (dtRoll < 0.62 ? rand(-0.005, 0.002) : rand(-0.016, -0.005));
+                        if (dtRoll >= 0.30 && dtRoll < 0.62) isTightBase = true;
+                    } else if (isShock) {
+                        pct = dtRoll < 0.24
+                            ? rand(0.010, 0.032)
+                            : (dtRoll < 0.36 ? rand(-0.008, 0.004) : rand(-0.044, -0.014));
+                    } else {
+                        pct = dtRoll < 0.32
+                            ? rand(0.004, 0.018)
+                            : (dtRoll < 0.54 ? rand(-0.006, 0.004) : rand(-0.030, -0.008));
+                        if (dtRoll >= 0.32 && dtRoll < 0.54) isTightBase = true;
+                    }
+
                     let floorHit = false;
-                    if (dtRoll >= 0.18 && dtRoll < 0.34) isTightBase = true;
+                    const baseFloorProb = Math.min(0.40, isCalm ? (prof.calmLimitFloor * 0.5) : ((isShock ? 0.09 : 0.03) * prof.floorMult));
                     if (prev.c < 7.5) {
-                        dir.phaseBarsLeft = 0; // force bottoming near low boundary
-                        pct = rand(-0.018, -0.006);
+                        dir.phaseBarsLeft = 0;
+                        pct = rand(-0.014, -0.005);
                     } else if (nearMA50 && !belowMA50) {
-                        if (Math.random() < 0.55) {
-                            if (prev.c >= 8.0 && Math.random() < 0.18) {
+                        if (Math.random() < 0.52) {
+                            if (prev.c >= 8.0 && !isCalm && Math.random() < Math.min(0.45, (isShock ? 0.28 : 0.14) * Math.sqrt(prof.floorMult))) {
                                 floorHit = true;
                             } else {
-                                pct = rand(-0.044, -0.018);
-                                vol = Math.round(volRef * rand(1.05, 1.45));
+                                pct = isCalm ? rand(-0.018, -0.008) : rand(-0.042, -0.016);
+                                vol = Math.round(volRef * rand(1.05, 1.42));
                                 isTightBase = false;
                             }
                         } else {
                             dir.phaseBarsLeft = 0;
                         }
-                    } else if (prev.c >= 8.0 && pct < -0.012 && Math.random() < 0.09) {
+                    } else if (prev.c >= 8.0 && pct < -0.012 && Math.random() < baseFloorProb) {
                         floorHit = true;
                     }
 
                     if (floorHit) {
                         isTightBase = false;
-                        open = clampToLimit(prev.c * rand(0.985, 1.005), floorP, ceilP);
+                        skipShapeStyle = true;
+                        open = clampToLimit(prev.c * rand(isShock ? 0.958 : 0.984, 1.004), floorP, ceilP);
                         close = floorP;
                         low = floorP;
-                        high = clampToLimit(Math.max(open, prev.c * rand(0.996, 1.012)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, prev.c * rand(0.995, 1.008)), floorP, ceilP);
                         vol = surgeVol(1.12, 1.42, 1.25, 1.75);
                         limitMode = -1;
                     } else if (isTightBase) {
                         close = clampToLimit(prev.c * (1 + pct), floorP, ceilP);
-                        low = clampToLimit(Math.min(open, close) * rand(0.992, 0.998), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.003, 1.010), floorP, ceilP);
-                        vol = Math.round(baseVol * rand(0.48, 0.80));
+                        low = clampToLimit(Math.min(open, close) * rand(isCalm ? 0.996 : 0.993, 0.999), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.001, isCalm ? 1.005 : 1.009), floorP, ceilP);
+                        vol = dryVol(false, 0.56, 0.84);
                     } else {
+                        const wantGapDn = pct < -0.015 && !isCalm && floorP < prev.l - 0.10 && Math.random() < (isShock ? 0.18 : 0.06);
+                        if (wantGapDn) {
+                            open = clampToLimit(Math.min(prev.l - 0.05, prev.c * rand(0.956, 0.984)), floorP, ceilP);
+                        }
                         close = clampToLimit(prev.c * (1 + pct), floorP, ceilP);
-                        low = clampToLimit(Math.min(open, close) * rand(0.986, 0.996), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.005, 1.016), floorP, ceilP);
-                        vol = Math.round(volRef * (pct < 0 ? rand(0.70, 1.20) : rand(0.55, 0.92)));
+                        low = clampToLimit(Math.min(open, close) * rand(isCalm ? 0.994 : 0.988, 0.998), floorP, ceilP);
+                        if (wantGapDn && Math.max(open, close) <= prev.l - 0.05 && Math.random() < 0.55) {
+                            high = clampToLimit(Math.min(prev.l - 0.05, Math.max(open, close) * rand(1.000, 1.005)), floorP, ceilP);
+                            preserveTrueGap = true;
+                            skipShapeStyle = true;
+                        } else {
+                            high = clampToLimit(Math.max(open, close) * rand(1.003, isCalm ? 1.008 : 1.015), floorP, ceilP);
+                        }
+                        vol = Math.round(volRef * (pct < 0 ? rand(0.70, 1.18) : rand(0.55, 0.92)));
                     }
-                } else {
-                    // Create a fresh Day 1 at a new 30-bar / post-sell low!
-                    let refLow = prev.l;
-                    const startLook = (meta.lastSellBar >= 0 && (prevIdx + 1 - meta.lastSellBar < 30))
-                        ? meta.lastSellBar
-                        : Math.max(0, prevIdx - 28);
-                    for (let k = startLook; k <= prevIdx; k++) {
-                        if (bars[k].l < refLow) refLow = bars[k].l;
+                } else if (dir.phase === 'DOWNTREND') {
+                    // Create a fresh Day 1 at a new 30-bar / post-sell low
+                    skipShapeStyle = true;
+                    const refLow = computeCurrentRefLow(bars, prevIdx, meta.lastSellBar);
+                    const newLow = clampToLimit(
+                        Math.min(refLow - 0.05, refLow * rand(isCalm ? 0.988 : 0.980, 0.996), prev.c * rand(isCalm ? 0.982 : 0.968, 0.992)),
+                        floorP,
+                        ceilP
+                    );
+                    if (!isCalm && Math.random() < (isShock ? 0.42 : 0.16)) {
+                        open = clampToLimit(Math.max(newLow, prev.c * rand(0.958, 0.982)), floorP, ceilP);
                     }
-                    const newLow = clampToLimit(Math.min(refLow * rand(0.972, 0.993), prev.c * rand(0.955, 0.986)), floorP, ceilP);
                     const patternRoll = Math.random();
-                    if (patternRoll < 0.62) {
-                        // Single-bar Day 1 (std_d1): balanced bounce (~55% >= 2.0%, ~45% 1.55%..1.95%, ~6% reversal to ceiling)
+                    if (patternRoll < 0.66) {
                         low = newLow;
                         const bRoll = Math.random();
-                        const bouncePct = bRoll < 0.06
+                        const bouncePct = (!isCalm && bRoll < 0.05)
                             ? rand(0.055, 0.085)
-                            : (bRoll < 0.55 ? rand(0.021, 0.042) : rand(0.0155, 0.0195));
+                            : (bRoll < 0.54 ? rand(0.021, isCalm ? 0.030 : 0.042) : rand(0.0155, 0.0195));
                         close = clampToLimit(low * (1 + bouncePct), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.003, 1.012), floorP, ceilP);
-                        if (close === ceilP) {
+                        high = clampToLimit(Math.max(open, close) * rand(1.002, 1.011), floorP, ceilP);
+                        if (!isCalm && close === ceilP) {
                             high = ceilP;
                             limitMode = 1;
                         }
-                        vol = Math.round(volRef * (limitMode === 1 ? rand(1.30, 1.80) : rand(0.80, 1.30)));
-                    } else if (patternRoll < 0.85) {
-                        // Start 2-bar spec_2: weak red bar at bottom
+                        vol = Math.round(volRef * (limitMode === 1 ? rand(1.30, 1.80) : rand(0.82, 1.32)));
+                    } else if (patternRoll < 0.86) {
                         low = newLow;
-                        high = clampToLimit(Math.max(open, prev.c * rand(1.005, 1.015)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, prev.c * rand(1.003, 1.012)), floorP, ceilP);
                         close = clampToLimit(low + (high - low) * rand(0.10, 0.35), floorP, ceilP);
                         vol = Math.round(volRef * rand(0.80, 1.18));
                         dir.phase = 'DAY1_SPEC2';
                     } else {
-                        // Start 3-bar spec_3: weak red bar at bottom
                         low = newLow;
-                        high = clampToLimit(Math.max(open, prev.c * rand(1.005, 1.015)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, prev.c * rand(1.003, 1.012)), floorP, ceilP);
                         close = clampToLimit(low + (high - low) * rand(0.10, 0.35), floorP, ceilP);
                         vol = Math.round(volRef * rand(0.80, 1.18));
                         dir.phase = 'DAY1_SPEC3';
@@ -972,35 +1532,65 @@ document.addEventListener('DOMContentLoaded', function () {
                 }
             }
         } else {
-            // IN TRADE: 2-phase Uptrend (IMPULSE with tight pause bases -> DISTRIBUTION) OR Early FTD Failure
+            // IN TRADE: UPTREND_TO_PP5 (including 100+ bar Mega-Waves), CHOP_TO_PP5 (flat/low-gain PP5), FTD_FAIL_FAST, or FTD_FAIL_SLOW
             const barsInTrade = (prevIdx + 1) - meta.lastBuyBar;
             if (dir.phase !== 'IN_TRADE') {
                 dir.phase = 'IN_TRADE';
-                dir.tradeOutcome = pickTradeOutcome(meta.lastBuyWasStrong, prev.c);
-                if (dir.tradeOutcome === 'FTD_FAIL') {
+                dir.entryClose = bars[meta.lastBuyBar] ? bars[meta.lastBuyBar].c : prev.c;
+                dir.tradeOutcome = pickTradeOutcome(meta.lastBuyWasStrong, prev.c, regime, prof);
+                dir.isMegaWave = false;
+                if (dir.tradeOutcome === 'FTD_FAIL_FAST') {
                     dir.impulseBars = 0;
-                    dir.tradeBarsToAct = randInt(2, 5);
+                    dir.tradeBarsToAct = randInt(2, 6);
+                } else if (dir.tradeOutcome === 'FTD_FAIL_SLOW') {
+                    dir.impulseBars = 0;
+                    dir.tradeBarsToAct = randInt(10, 24);
+                } else if (dir.tradeOutcome === 'CHOP_TO_PP5') {
+                    dir.impulseBars = 0;
+                    dir.chopAnchor = dir.entryClose;
+                    dir.chopCap = roundPrice(dir.entryClose * rand(1.018, 1.044));
+                    dir.topBars = 0;
+                    dir.topWarm = randInt(6, 14);
                 } else {
-                    dir.impulseBars = prev.c < 12.0
-                        ? randInt(8, 13)
-                        : (prev.c > 42.0 ? randInt(4, 7) : randInt(6, 11));
+                    const tierRoll = Math.random();
+                    dir.waveTier = tierRoll < prof.waveS ? 'S' : (tierRoll < prof.waveM ? 'M' : 'L');
+                    dir.isMegaWave = dir.waveTier === 'L' && prev.c < prof.highGuard * 0.92 && Math.random() < prof.megaProb;
+                    if (dir.waveTier === 'S') {
+                        dir.impulseBars = randInt(3, 7);
+                        dir.legsLeft = 0;
+                    } else if (dir.waveTier === 'M') {
+                        dir.impulseBars = randInt(6, 12);
+                        dir.legsLeft = Math.random() < 0.5 ? 0 : 1;
+                    } else {
+                        dir.impulseBars = dir.isMegaWave
+                            ? randInt(9, 14)
+                            : (prev.c < prof.lowGuard * 1.2 ? randInt(8, 13) : (prev.c > prof.highGuard ? randInt(4, 7) : randInt(6, 11)));
+                        dir.legsLeft = dir.isMegaWave
+                            ? randInt(3, 5)
+                            : (prev.c < prof.lowGuard * 1.2
+                                ? randInt(1, 2)
+                                : (prev.c > prof.highGuard ? (Math.random() < 0.6 ? 0 : 1) : (Math.random() < 0.15 ? 0 : randInt(1, 2))));
+                    }
                     dir.tradeBarsToAct = dir.impulseBars + 1;
-                    // Multi-leg uptrend: IMPULSE -> SHAKE -> BASE(test) -> KICK/IMPULSE ... -> TOP
                     dir.sub = 'IMPULSE';
                     dir.subLen = dir.impulseBars;
                     dir.subBars = 0;
-                    dir.legsLeft = prev.c < 12.0
-                        ? randInt(1, 2)
-                        : (prev.c > 42.0 ? (Math.random() < 0.6 ? 0 : 1) : (Math.random() < 0.15 ? 0 : randInt(1, 2)));
                     dir.legBase = prev.c;
                     dir.legPeak = prev.c;
                     dir.kick = false;
                     dir.topBars = 0;
-                    dir.topWarm = randInt(4, 8);
+                    dir.topWarm = dir.isMegaWave ? randInt(6, 12) : (dir.waveTier === 'S' ? randInt(2, 5) : (dir.waveTier === 'M' ? randInt(4, 9) : randInt(5, 12)));
                 }
             }
 
+            const isFailPath = dir.tradeOutcome === 'FTD_FAIL_FAST' || dir.tradeOutcome === 'FTD_FAIL_SLOW';
+            const isChopPP5 = dir.tradeOutcome === 'CHOP_TO_PP5';
             const isUp = dir.tradeOutcome === 'UPTREND_TO_PP5';
+            const safeFloor = Math.max(
+                roundPrice(Math.max(meta.activeDay1Low, meta.lastFtdLow) + 0.05),
+                roundPrice(Math.max(meta.activeDay1Low, meta.lastFtdLow) * 1.006)
+            );
+
             let kickBar = false;
             if (isUp) {
                 if (prev.c > dir.legPeak) dir.legPeak = prev.c;
@@ -1013,14 +1603,14 @@ document.addEventListener('DOMContentLoaded', function () {
                         } else {
                             dir.sub = 'TOP';
                             dir.topBars = 0;
-                            dir.topWarm = randInt(4, 8);
+                            dir.topWarm = dir.isMegaWave ? randInt(6, 12) : randInt(4, 8);
                         }
                     } else if (dir.sub === 'SHAKE') {
                         dir.sub = 'BASE';
-                        dir.subLen = randInt(3, 6);
+                        dir.subLen = dir.isMegaWave ? randInt(4, 8) : randInt(3, 6);
                     } else {
                         dir.sub = 'IMPULSE';
-                        dir.subLen = randInt(4, 8);
+                        dir.subLen = dir.isMegaWave ? randInt(7, 12) : randInt(4, 8);
                         dir.legBase = prev.c;
                         dir.legPeak = prev.c;
                         dir.kick = true;
@@ -1034,53 +1624,121 @@ document.addEventListener('DOMContentLoaded', function () {
                     dir.kick = false;
                 }
             }
+
             const inImpulse = isUp && dir.sub === 'IMPULSE' && !kickBar;
             const inShake = isUp && dir.sub === 'SHAKE';
             const inBase = isUp && dir.sub === 'BASE';
             const inTop = isUp && dir.sub === 'TOP';
 
-            if (dir.tradeOutcome === 'FTD_FAIL' && barsInTrade >= dir.tradeBarsToAct && prev.c > meta.lastFtdLow * 1.035) {
-                // Gradual fade toward lastFtdLow instead of a single-bar collapse
-                close = clampToLimit(Math.max(meta.lastFtdLow * 1.006, prev.c * (1 - rand(0.012, 0.030))), floorP, ceilP);
-                low = clampToLimit(Math.min(open, close) * rand(0.988, 0.996), floorP, ceilP);
-                high = clampToLimit(Math.max(open, close) * rand(1.004, 1.012), floorP, ceilP);
-                vol = Math.round(volRef * rand(0.85, 1.25));
-            } else if (dir.tradeOutcome === 'FTD_FAIL' && barsInTrade >= dir.tradeBarsToAct) {
-                // FTD fails: close drops below lastFtdLow or activeDay1Low -> Red arrow! (~18% floor -7% crash)
-                if (prev.c >= 8.0 && floorP < meta.lastFtdLow && Math.random() < 0.26) {
-                    open = clampToLimit(prev.c * rand(0.988, 1.005), floorP, ceilP);
-                    close = floorP;
-                    low = floorP;
-                    high = clampToLimit(Math.max(open, prev.c * rand(0.998, 1.012)), floorP, ceilP);
-                    vol = surgeVol(1.18, 1.48, 1.30, 1.85);
-                    limitMode = -1;
+            if (isFailPath) {
+                if (barsInTrade < dir.tradeBarsToAct) {
+                    guardLowFloor = safeFloor;
+                    open = clampToLimit(Math.max(safeFloor, open), floorP, ceilP);
+                    const capClose = roundPrice(Math.max(safeFloor + 0.05, dir.entryClose * (isCalm ? 1.028 : 1.042)));
+                    const midTarget = (safeFloor + capClose) * 0.5;
+                    const pull = (midTarget - prev.c) / prev.c * 0.28;
+                    isTightBase = Math.random() < (isCalm ? 0.68 : 0.48);
+                    const span = isCalm ? 0.0065 : 0.0135;
+                    const pct = rand(-span, span) + pull;
+                    close = clampToLimit(Math.min(capClose, Math.max(safeFloor, prev.c * (1 + pct))), floorP, ceilP);
+                    low = clampToLimit(Math.max(safeFloor, Math.min(open, close) * rand(0.993, 0.999)), floorP, ceilP);
+                    high = clampToLimit(Math.min(capClose * 1.004, Math.max(open, close) * rand(1.002, 1.010)), floorP, ceilP);
+                    if (close < prev.c * 0.998 && meta.currentDistCount >= (prof.failDryAfter !== undefined ? prof.failDryAfter : 2)) {
+                        vol = dryVol(true, 0.54, 0.84);
+                    } else {
+                        vol = Math.round(volRef * rand(0.68, 1.06));
+                    }
+                } else if (prev.c > meta.lastFtdLow * (isCalm ? 1.020 : 1.035)) {
+                    const fadeFloor = roundPrice(meta.lastFtdLow * 1.005);
+                    guardLowFloor = fadeFloor;
+                    open = clampToLimit(Math.max(fadeFloor, open), floorP, ceilP);
+                    close = clampToLimit(Math.max(fadeFloor, prev.c * (1 - rand(isCalm ? 0.006 : 0.012, isCalm ? 0.016 : 0.028))), floorP, ceilP);
+                    low = clampToLimit(Math.max(fadeFloor, Math.min(open, close) * rand(0.992, 0.998)), floorP, ceilP);
+                    high = clampToLimit(Math.max(open, close) * rand(1.002, 1.010), floorP, ceilP);
+                    if (prof.failDryAfter !== undefined && close < prev.c * 0.998 && meta.currentDistCount >= prof.failDryAfter) {
+                        vol = dryVol(true, 0.54, 0.84);
+                    } else {
+                        vol = Math.round(volRef * rand(0.84, 1.18));
+                    }
                 } else {
-                    const targetBreak = Math.min(meta.lastFtdLow, prev.c) * rand(0.960, 0.992);
-                    close = clampToLimit(Math.min(meta.lastFtdLow * 0.990, targetBreak), floorP, ceilP);
-                    low = clampToLimit(close * rand(0.986, 0.997), floorP, ceilP);
-                    high = clampToLimit(Math.max(open, prev.c * rand(1.003, 1.014)), floorP, ceilP);
-                    vol = surgeVol(1.08, 1.32, 1.12, 1.48);
+                    skipShapeStyle = true;
+                    mustKeepVolAbovePrev = true;
+                    const floorProb = Math.min(0.45, isCalm ? prof.calmLimitFloor : ((isShock ? 0.09 : 0.03) * prof.floorMult));
+                    if (prev.c >= 8.0 && floorP < meta.lastFtdLow && Math.random() < floorProb) {
+                        open = clampToLimit(prev.c * rand(isShock ? 0.960 : 0.985, 1.003), floorP, ceilP);
+                        close = floorP;
+                        low = floorP;
+                        high = clampToLimit(Math.max(open, prev.c * rand(0.996, 1.010)), floorP, ceilP);
+                        vol = surgeVol(1.18, 1.48, 1.30, 1.85);
+                        limitMode = -1;
+                    } else {
+                        const aboveD1Floor = roundPrice(meta.activeDay1Low + 0.05);
+                        const maxBreakClose = roundPrice(meta.lastFtdLow - 0.05);
+                        if (maxBreakClose >= Math.max(floorP, aboveD1Floor) && Math.random() < 0.82) {
+                            close = clampToLimit(
+                                Math.max(aboveD1Floor, Math.min(maxBreakClose, meta.lastFtdLow * rand(isCalm ? 0.988 : 0.976, 0.997))),
+                                floorP,
+                                ceilP
+                            );
+                            if (close >= meta.lastFtdLow && roundPrice(close - 0.05) >= floorP) close = roundPrice(close - 0.05);
+                            open = clampToLimit(Math.max(aboveD1Floor, open), floorP, ceilP);
+                            low = clampToLimit(Math.max(aboveD1Floor, close * rand(0.993, 0.999)), floorP, ceilP);
+                        } else {
+                            const targetBreak = Math.min(meta.lastFtdLow - 0.05, prev.c * rand(0.965, 0.990));
+                            close = clampToLimit(targetBreak, floorP, ceilP);
+                            low = clampToLimit(close * rand(0.988, 0.998), floorP, ceilP);
+                        }
+                        high = clampToLimit(Math.max(open, close, prev.c * rand(0.998, 1.010)), floorP, ceilP);
+                        vol = surgeVol(1.06, 1.30, 1.08, 1.45);
+                    }
+                    dir.phase = 'DOWNTREND';
+                    dir.phaseBarsLeft = prev.c > 35 ? randInt(6, 9) : randInt(4, 7);
                 }
-                dir.phase = 'DOWNTREND';
-                dir.phaseBarsLeft = prev.c > 35 ? randInt(6, 9) : randInt(4, 7);
-            } else {
-                // Normal uptrend & distribution cycle
+            } else if (isChopPP5) {
+                dir.topBars++;
                 const distCount = meta.currentDistCount;
-                const distProb = isUp ? (prev.c > 42.0 ? 0.46 : 0.36) : (prev.c > 42.0 ? 0.56 : 0.44);
-                let wantDist;
-                if (isUp) {
-                    wantDist = inTop && dir.topBars > dir.topWarm && (
-                        Math.random() < distProb ||
-                        (distCount >= 1 && Math.random() < 0.26)
-                    );
-                } else {
-                    wantDist = (barsInTrade >= 2) && (
-                        (barsInTrade >= dir.tradeBarsToAct && Math.random() < distProb) ||
-                        (distCount >= 1 && Math.random() < 0.38)
-                    );
-                }
+                if (distCount < 4) guardLowFloor = safeFloor;
+                const minChopLow = distCount < 4 ? safeFloor : Math.max(floorP, safeFloor);
+                open = clampToLimit(Math.max(minChopLow, Math.min(dir.chopCap, open)), floorP, ceilP);
 
-                // Check MA50 interaction while in trade (disabled during kick/shake/base: shake target already respects MA50 support)
+                const wantChopDist = dir.topBars > dir.topWarm && (
+                    Math.random() < 0.25 || (distCount >= 1 && Math.random() < 0.18)
+                );
+                if (wantChopDist && prev.c * 0.997 >= minChopLow) {
+                    mustKeepVolAbovePrev = true;
+                    close = clampToLimit(Math.max(minChopLow, prev.c * rand(isCalm ? 0.989 : 0.982, 0.997)), floorP, ceilP);
+                    if (close >= prev.c * 0.998 && roundPrice(close - 0.05) >= minChopLow) {
+                        close = roundPrice(close - 0.05);
+                    }
+                    low = clampToLimit(Math.max(minChopLow, Math.min(open, close) * rand(0.994, 0.999)), floorP, ceilP);
+                    high = clampToLimit(Math.min(dir.chopCap, Math.max(open, close) * rand(1.001, 1.008)), floorP, ceilP);
+                    vol = surgeVol(1.04, 1.24, 0.98, 1.32);
+                } else {
+                    isTightBase = Math.random() < 0.65;
+                    const midChop = Math.max(minChopLow + 0.10, Math.min(dir.chopCap, dir.chopAnchor * 1.016));
+                    const pull = (midChop - prev.c) / prev.c * 0.30;
+                    const span = isCalm ? 0.0055 : 0.0095;
+                    close = clampToLimit(
+                        Math.min(dir.chopCap, Math.max(minChopLow, prev.c * (1 + rand(-span, span) + pull))),
+                        floorP,
+                        ceilP
+                    );
+                    low = clampToLimit(Math.max(minChopLow, Math.min(open, close) * rand(0.994, 0.999)), floorP, ceilP);
+                    high = clampToLimit(Math.min(dir.chopCap, Math.max(open, close) * rand(1.001, 1.007)), floorP, ceilP);
+                    if (close < prev.c) {
+                        vol = dryVol(true, 0.54, 0.84);
+                    } else {
+                        vol = Math.round(volRef * rand(0.66, 1.02));
+                    }
+                }
+            } else {
+                const distCount = meta.currentDistCount;
+                const distProb = prev.c > prof.highGuard ? 0.44 : (isCalm ? 0.30 : 0.36);
+                const wantDist = inTop && dir.topBars > dir.topWarm && (
+                    Math.random() < distProb ||
+                    (distCount >= 1 && Math.random() < 0.24)
+                );
+
                 let ma50Action = 'NONE';
                 if (nearMA50 && !kickBar && !inShake && !inBase) {
                     if (belowMA50) {
@@ -1090,85 +1748,110 @@ document.addEventListener('DOMContentLoaded', function () {
                     }
                 }
 
-                const safeFloor = roundPrice(Math.max(meta.activeDay1Low, meta.lastFtdLow) * 1.006);
-                if (dir.tradeOutcome !== 'FTD_FAIL' && distCount < 4) {
+                if (distCount < 4) {
                     guardLowFloor = safeFloor;
                 }
+                open = clampToLimit(Math.max(guardLowFloor, open), floorP, ceilP);
 
                 if (ma50Action === 'BREAK_ABOVE_MA50') {
-                    // Breakout above MA50 resistance! (~16% ceiling +7%)
-                    if (prev.c < 65 && Math.random() < 0.16) {
-                        open = clampToLimit(prev.c * rand(0.998, 1.014), floorP, ceilP);
+                    const ceilProb = Math.min(0.45, isCalm ? prof.calmLimitCeil : ((isHot ? 0.05 : 0.06) * prof.ceilMult));
+                    if (prev.c < 65 && Math.random() < ceilProb) {
+                        skipShapeStyle = true;
+                        mustKeepVolAbovePrev = true;
+                        open = clampToLimit(Math.max(safeFloor, prev.c * rand(0.998, 1.016)), floorP, ceilP);
                         close = ceilP;
                         high = ceilP;
-                        low = clampToLimit(Math.max(safeFloor, Math.min(open, prev.c * 0.993)), floorP, ceilP);
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, prev.c * 0.994)), floorP, ceilP);
                         vol = surgeVol(1.15, 1.45, 1.30, 1.80);
                         limitMode = 1;
                     } else {
-                        close = clampToLimit(Math.max(ma50 * rand(1.014, 1.036), prev.c * rand(1.018, 1.044)), floorP, ceilP);
-                        low = clampToLimit(Math.max(safeFloor, Math.min(open, prev.c * 0.993)), floorP, ceilP);
-                        high = clampToLimit(close * rand(1.004, 1.014), floorP, ceilP);
-                        vol = Math.round(volRef * rand(1.05, 1.48));
+                        close = clampToLimit(
+                            Math.max(ma50 * rand(1.008, isCalm ? 1.020 : 1.034), prev.c * rand(isCalm ? 1.009 : 1.018, isCalm ? 1.022 : 1.042)),
+                            floorP,
+                            ceilP
+                        );
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, prev.c * 0.994)), floorP, ceilP);
+                        high = clampToLimit(close * rand(1.002, 1.012), floorP, ceilP);
+                        vol = Math.round(volRef * rand(1.05, 1.42));
                     }
                 } else if (ma50Action === 'REJECT_MA50') {
-                    // Rejected at MA50 resistance -> creates a distribution day
-                    high = clampToLimit(ma50 * rand(1.002, 1.012), floorP, ceilP);
-                    close = clampToLimit(Math.max(safeFloor, prev.c * rand(0.968, 0.992)), floorP, ceilP);
-                    low = clampToLimit(Math.min(close, open) * rand(0.988, 0.997), floorP, ceilP);
+                    mustKeepVolAbovePrev = true;
+                    high = clampToLimit(ma50 * rand(1.002, 1.010), floorP, ceilP);
+                    close = clampToLimit(Math.max(safeFloor, prev.c * rand(isCalm ? 0.984 : 0.968, 0.994)), floorP, ceilP);
+                    low = clampToLimit(Math.max(guardLowFloor, Math.min(close, open) * rand(0.990, 0.998)), floorP, ceilP);
                     vol = surgeVol(1.05, 1.25, 1.00, 1.32);
                 } else if (ma50Action === 'BOUNCE_MA50') {
-                    // Bounced cleanly off MA50 support
-                    low = clampToLimit(Math.max(safeFloor, ma50 * rand(0.993, 1.004)), floorP, ceilP);
-                    close = clampToLimit(Math.max(prev.c * rand(1.014, 1.038), ma50 * 1.016), floorP, ceilP);
-                    high = clampToLimit(close * rand(1.004, 1.014), floorP, ceilP);
-                    vol = Math.round(volRef * rand(0.90, 1.35));
+                    low = clampToLimit(Math.max(safeFloor, ma50 * rand(0.994, 1.003)), floorP, ceilP);
+                    close = clampToLimit(Math.max(prev.c * rand(isCalm ? 1.006 : 1.014, isCalm ? 1.018 : 1.036), ma50 * 1.012), floorP, ceilP);
+                    high = clampToLimit(close * rand(1.002, 1.012), floorP, ceilP);
+                    vol = Math.round(volRef * rand(0.90, 1.30));
                 } else if (ma50Action === 'BREAK_BELOW_MA50') {
-                    // Sliced down through MA50 support (~14% floor -7%)
-                    if (prev.c >= 8.0 && Math.random() < 0.14) {
-                        open = clampToLimit(prev.c * rand(0.988, 1.004), floorP, ceilP);
+                    mustKeepVolAbovePrev = true;
+                    const floorProb = Math.min(0.45, isCalm ? prof.calmLimitFloor : ((isShock ? 0.08 : 0.03) * prof.floorMult));
+                    if (prev.c >= 8.0 && floorP >= guardLowFloor && Math.random() < floorProb) {
+                        skipShapeStyle = true;
+                        open = clampToLimit(prev.c * rand(0.985, 1.004), floorP, ceilP);
                         close = floorP;
                         low = floorP;
-                        high = clampToLimit(Math.max(open, ma50 * 1.005, prev.c * 1.003), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, ma50 * 1.004, prev.c * 1.002), floorP, ceilP);
                         vol = surgeVol(1.15, 1.45, 1.30, 1.80);
                         limitMode = -1;
                     } else {
-                        close = clampToLimit(ma50 * rand(0.964, 0.988), floorP, ceilP);
-                        low = clampToLimit(close * rand(0.988, 0.997), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, ma50 * 1.006), floorP, ceilP);
-                        vol = surgeVol(1.06, 1.30, 1.10, 1.45);
+                        close = clampToLimit(Math.max(guardLowFloor, ma50 * rand(isCalm ? 0.982 : 0.966, 0.990)), floorP, ceilP);
+                        low = clampToLimit(Math.max(guardLowFloor, close * rand(0.990, 0.998)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close, ma50 * 1.004), floorP, ceilP);
+                        vol = surgeVol(1.06, 1.28, 1.08, 1.42);
                     }
                 } else if (wantDist) {
-                    // Distribution day (CondPP1: C < prevC * 0.998 AND V > prevV); ~8% floor -7% dump
-                    const canFloorDist = prev.c >= 8.0 && (
-                        dir.tradeOutcome === 'FTD_FAIL' || distCount >= 4 || floorP >= safeFloor
-                    );
-                    if (canFloorDist && Math.random() < 0.11) {
-                        open = clampToLimit(prev.c * rand(0.988, 1.006), floorP, ceilP);
+                    mustKeepVolAbovePrev = true;
+                    const canFloorDist = !isCalm && prev.c >= 8.0 && (distCount >= 4 || floorP >= safeFloor);
+                    if (canFloorDist && Math.random() < Math.min(0.42, (isShock ? 0.07 : 0.025) * prof.floorMult)) {
+                        skipShapeStyle = true;
+                        open = clampToLimit(prev.c * rand(isShock ? 0.962 : 0.986, 1.005), floorP, ceilP);
                         close = floorP;
                         low = floorP;
-                        high = clampToLimit(Math.max(open, prev.c * rand(1.002, 1.014)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, prev.c * rand(1.000, 1.012)), floorP, ceilP);
                         vol = surgeVol(1.15, 1.45, 1.30, 1.80);
                         limitMode = -1;
                     } else {
-                        const mildDist = isUp && Math.random() < 0.70;
-                        close = clampToLimit(prev.c * (mildDist ? rand(0.980, 0.997) : rand(0.964, 0.992)), floorP, ceilP);
-                        if (dir.tradeOutcome !== 'FTD_FAIL' && distCount < 4 && close < safeFloor) {
+                        const mildDist = isCalm || Math.random() < 0.72;
+                        close = clampToLimit(
+                            prev.c * (isCalm ? rand(0.988, 0.997) : (mildDist ? rand(0.980, 0.997) : rand(0.964, 0.992))),
+                            floorP,
+                            ceilP
+                        );
+                        if (close >= prev.c * 0.998 && roundPrice(close - 0.05) >= guardLowFloor) {
+                            close = roundPrice(close - 0.05);
+                        }
+                        if (distCount < 4 && close < safeFloor) {
                             close = clampToLimit(Math.max(safeFloor, prev.c * 0.994), floorP, ceilP);
                         }
-                        low = clampToLimit(Math.min(open, close) * rand(0.988, 0.997), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.005, 1.016), floorP, ceilP);
+                        low = clampToLimit(Math.max(guardLowFloor, Math.min(open, close) * rand(0.990, 0.998)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.003, 1.014), floorP, ceilP);
                         vol = surgeVol(1.05, 1.28, 0.98, 1.38);
                     }
                 } else if (kickBar) {
-                    // KICK: breakout bar out of the short base (+2.0%..+4.2%) with expanding volume
-                    close = clampToLimit(Math.max(safeFloor, prev.c * rand(1.020, 1.042)), floorP, ceilP);
-                    low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, prev.c * rand(0.994, 1.004))), floorP, ceilP);
-                    high = clampToLimit(close * rand(1.004, 1.012), floorP, ceilP);
-                    vol = Math.round(Math.min(volRef * rand(1.15, 1.60), maxSurgeVol));
+                    const wantGapKick = !isCalm && ceilP > prev.h + 0.15 && Math.random() < 0.11;
+                    const kickPct = isCalm ? rand(1.009, 1.022) : (dir.isMegaWave ? rand(1.014, 1.032) : rand(1.020, 1.042));
+                    close = clampToLimit(Math.max(safeFloor, prev.c * kickPct), floorP, ceilP);
+                    if (wantGapKick) {
+                        open = clampToLimit(Math.min(close, Math.max(prev.h + 0.05, prev.c * rand(1.010, 1.024))), floorP, ceilP);
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, Math.max(prev.h + 0.05, open * 0.997))), floorP, ceilP);
+                        preserveTrueGap = low > prev.h;
+                        skipShapeStyle = preserveTrueGap;
+                    } else {
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, prev.c * rand(0.994, 1.004))), floorP, ceilP);
+                    }
+                    high = clampToLimit(close * rand(1.002, 1.010), floorP, ceilP);
+                    vol = Math.round(Math.min(volRef * rand(1.12, 1.48), maxBarVolCap));
                 } else if (inShake) {
-                    // SHAKE: 2-4 bar washout toward 30-50% retrace of the last leg (min 3%), holding MA50 support
                     if (dir.subBars === 1) {
-                        const depth = Math.min(Math.max((dir.legPeak - dir.legBase) * rand(0.30, 0.50), dir.legPeak * 0.03), dir.legPeak * 0.12);
+                        const minDepthRatio = isCalm ? 0.015 : 0.030;
+                        const maxDepthRatio = isCalm ? 0.060 : 0.120;
+                        const depth = Math.min(
+                            Math.max((dir.legPeak - dir.legBase) * rand(0.30, 0.50), dir.legPeak * minDepthRatio),
+                            dir.legPeak * maxDepthRatio
+                        );
                         let tgt = dir.legPeak - depth;
                         if (Number.isFinite(ma50) && prev.c > ma50) tgt = Math.max(tgt, ma50 * 1.003);
                         dir.shakeTarget = Math.max(tgt, safeFloor * 1.01);
@@ -1176,117 +1859,285 @@ document.addEventListener('DOMContentLoaded', function () {
                     const remainPct = Math.max(0, (prev.c - dir.shakeTarget) / prev.c);
                     let pct;
                     if (remainPct < 0.004) {
-                        pct = -rand(0.000, 0.008);
+                        pct = -rand(0.000, isCalm ? 0.005 : 0.008);
                     } else if (dir.subBars >= dir.subLen) {
-                        pct = -Math.min(remainPct, 0.05);
+                        pct = -Math.min(remainPct, isCalm ? 0.018 : 0.048);
                     } else {
-                        pct = -Math.min(remainPct, rand(0.012, 0.030));
+                        pct = -Math.min(remainPct, isCalm ? rand(0.005, 0.014) : rand(0.012, 0.028));
                     }
                     close = clampToLimit(Math.max(safeFloor, prev.c * (1 + pct)), floorP, ceilP);
-                    low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, close) * rand(0.988, 0.996)), floorP, ceilP);
-                    high = clampToLimit(Math.max(open, close) * rand(1.004, 1.012), floorP, ceilP);
-                    if (dir.subBars === 1 && Math.random() < 0.35) {
-                        vol = Math.round(Math.min(Math.max(prev.v * rand(1.03, 1.18), maV20 * rand(0.98, 1.08)), maxSurgeVol));
+                    low = clampToLimit(Math.max(safeFloor, Math.min(open, close) * rand(isCalm ? 0.994 : 0.989, 0.998)), floorP, ceilP);
+                    high = clampToLimit(Math.max(open, close) * rand(1.002, 1.010), floorP, ceilP);
+                    if (dir.subBars === 1 && Math.random() < (dir.isMegaWave ? 0.60 : 0.55)) {
+                        mustKeepVolAbovePrev = true;
+                        vol = Math.round(Math.min(Math.max(prev.v * rand(1.03, 1.18), maV20 * rand(0.98, 1.10)), maxBarVolCap));
                     } else {
-                        vol = Math.round(Math.min(prev.v * rand(0.68, 0.94), baseVol * rand(0.55, 0.95)));
+                        vol = dryVol(close < prev.c * 0.998, 0.55, 0.84);
                     }
                 } else if (inBase) {
                     if (dir.subBars === 1) {
-                        // Test bar: hammer with dry volume
-                        close = clampToLimit(Math.max(safeFloor, prev.c * (1 + rand(-0.004, 0.012))), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.002, 1.006), floorP, ceilP);
-                        low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, close) * rand(0.972, 0.988)), floorP, ceilP);
-                        vol = Math.round(Math.min(prev.v * rand(0.62, 0.92), baseVol * rand(0.50, 0.85)));
+                        skipShapeStyle = true;
+                        close = clampToLimit(Math.max(safeFloor, prev.c * (1 + rand(-0.004, isCalm ? 0.007 : 0.012))), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.001, 1.005), floorP, ceilP);
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, close) * rand(isCalm ? 0.984 : 0.972, isCalm ? 0.993 : 0.988)), floorP, ceilP);
+                        vol = dryVol(close < prev.c * 0.998, 0.52, 0.80);
                         dir.baseRef = close;
                     } else {
-                        // Tight base around the test close
                         isTightBase = true;
                         const dev = (dir.baseRef - prev.c) / prev.c;
-                        const pct = Math.max(-0.010, Math.min(0.010, rand(-0.008, 0.008) + dev * 0.4));
+                        const span = isCalm ? 0.0048 : 0.0082;
+                        const pct = Math.max(-0.010, Math.min(0.010, rand(-span, span) + dev * 0.4));
                         close = clampToLimit(Math.max(safeFloor, prev.c * (1 + pct)), floorP, ceilP);
-                        low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, close) * rand(0.992, 0.998)), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.003, 1.010), floorP, ceilP);
-                        vol = Math.round(Math.min(prev.v * rand(0.72, 0.97), baseVol * rand(0.45, 0.80)));
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, close) * rand(isCalm ? 0.996 : 0.993, 0.999)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.001, isCalm ? 1.005 : 1.009), floorP, ceilP);
+                        vol = dryVol(close < prev.c * 0.998, 0.50, 0.78);
                     }
                 } else if (inImpulse) {
-                    // Phase 1 (IMPULSE): 7% ceiling, 43% trend up (+1.2%..+3.8%), 28% tight pause base, 22% low-vol pullback
                     const roll = Math.random();
-                    if (prev.c < 65 && roll < 0.07) {
-                        open = clampToLimit(prev.c * rand(0.996, 1.015), floorP, ceilP);
+                    const ceilProb = Math.min(0.35, isCalm ? (prof.calmLimitCeil * 0.5) : ((dir.isMegaWave ? 0.045 : (isShock ? 0.05 : 0.025)) * prof.ceilMult));
+                    const tightProb = isCalm ? 0.44 : 0.28;
+                    const pullProb = isCalm ? 0.66 : 0.52;
+                    if (prev.c < 65 && roll < ceilProb) {
+                        skipShapeStyle = true;
+                        mustKeepVolAbovePrev = true;
+                        open = clampToLimit(Math.max(safeFloor, prev.c * rand(0.996, 1.015)), floorP, ceilP);
                         close = ceilP;
                         high = ceilP;
-                        low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, prev.c * rand(0.992, 1.004))), floorP, ceilP);
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, prev.c * rand(0.993, 1.004))), floorP, ceilP);
                         vol = surgeVol(1.12, 1.40, 1.25, 1.75);
                         limitMode = 1;
-                    } else if (roll < 0.35) {
-                        // Tight pause base (VCP dry-up: -0.8%..+1.0%, low vol < prev.v to avoid premature PP)
+                    } else if (roll < ceilProb + tightProb) {
                         isTightBase = true;
-                        const pct = rand(-0.008, 0.010);
+                        const pct = isCalm ? rand(-0.0045, 0.0055) : rand(-0.0075, 0.0095);
                         close = clampToLimit(Math.max(safeFloor, prev.c * (1 + pct)), floorP, ceilP);
-                        low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, close) * rand(0.992, 0.998)), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.003, 1.010), floorP, ceilP);
-                        vol = Math.round(Math.min(prev.v * rand(0.60, 0.88), baseVol * rand(0.48, 0.82)));
-                    } else if (roll < 0.57) {
-                        // Healthy low-vol shakeout pullback (vol < prev.v so it won't prematurely count as PP)
-                        const pct = rand(-0.025, -0.008);
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, close) * rand(isCalm ? 0.996 : 0.993, 0.999)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.001, isCalm ? 1.005 : 1.009), floorP, ceilP);
+                        vol = dryVol(close < prev.c * 0.998, 0.52, 0.80);
+                    } else if (roll < ceilProb + pullProb) {
+                        const pct = isCalm ? rand(-0.0095, -0.0025) : rand(-0.023, -0.007);
                         close = clampToLimit(Math.max(safeFloor, prev.c * (1 + pct)), floorP, ceilP);
-                        low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, close) * rand(0.988, 0.996)), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.005, 1.015), floorP, ceilP);
-                        vol = Math.round(Math.min(prev.v * rand(0.62, 0.86), baseVol * rand(0.52, 0.90)));
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, close) * rand(isCalm ? 0.994 : 0.989, 0.998)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.003, isCalm ? 1.008 : 1.014), floorP, ceilP);
+                        vol = dryVol(true, 0.54, 0.84);
                     } else {
-                        // Steady HOSE uptrend bar
-                        const pct = rand(0.012, 0.038);
+                        const pct = isCalm
+                            ? rand(0.0035, 0.0125)
+                            : (dir.isMegaWave ? rand(0.0075, 0.0235) : rand(0.0115, 0.0375));
                         close = clampToLimit(Math.max(safeFloor, prev.c * (1 + pct)), floorP, ceilP);
-                        low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, close) * rand(0.988, 0.997)), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.005, 1.015), floorP, ceilP);
-                        vol = Math.round(volRef * rand(0.80, 1.28));
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, close) * rand(isCalm ? 0.994 : 0.989, 0.998)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.003, isCalm ? 1.008 : 1.014), floorP, ceilP);
+                        vol = Math.round(volRef * rand(0.82, 1.24));
                     }
                 } else {
-                    // Phase 2 (DISTRIBUTION TOP): 4% blow-off ceiling, 30% tight top chop, 42% bull-trap bounce, 24% low-vol dip
                     const roll = Math.random();
-                    if (prev.c < 60 && roll < 0.04) {
-                        open = clampToLimit(prev.c * rand(0.996, 1.014), floorP, ceilP);
+                    const ceilProb = Math.min(0.28, isCalm ? 0.0 : (0.035 * prof.ceilMult));
+                    if (prev.c < 60 && roll < ceilProb) {
+                        skipShapeStyle = true;
+                        mustKeepVolAbovePrev = true;
+                        open = clampToLimit(Math.max(safeFloor, prev.c * rand(0.996, 1.014)), floorP, ceilP);
                         close = ceilP;
                         high = ceilP;
-                        low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, prev.c * rand(0.992, 1.004))), floorP, ceilP);
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, prev.c * rand(0.993, 1.004))), floorP, ceilP);
                         vol = surgeVol(1.10, 1.38, 1.22, 1.70);
                         limitMode = 1;
-                    } else if (roll < 0.34) {
+                    } else if (roll < 0.38) {
                         isTightBase = true;
-                        const pct = rand(-0.009, 0.009);
+                        const span = isCalm ? 0.0048 : 0.0085;
+                        close = clampToLimit(Math.max(safeFloor, prev.c * (1 + rand(-span, span))), floorP, ceilP);
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, close) * rand(isCalm ? 0.996 : 0.993, 0.999)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.001, isCalm ? 1.005 : 1.009), floorP, ceilP);
+                        vol = dryVol(close < prev.c * 0.998, 0.56, 0.84);
+                    } else if (roll < 0.80) {
+                        const pct = isCalm ? rand(0.0030, 0.0110) : rand(0.008, 0.030);
                         close = clampToLimit(Math.max(safeFloor, prev.c * (1 + pct)), floorP, ceilP);
-                        low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, close) * rand(0.992, 0.998)), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.003, 1.010), floorP, ceilP);
-                        vol = Math.round(Math.min(prev.v * rand(0.65, 0.90), baseVol * rand(0.55, 0.92)));
-                    } else if (roll < 0.76) {
-                        const pct = rand(0.012, 0.036);
-                        close = clampToLimit(Math.max(safeFloor, prev.c * (1 + pct)), floorP, ceilP);
-                        low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, close) * rand(0.988, 0.996)), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.005, 1.016), floorP, ceilP);
-                        vol = Math.round(volRef * rand(0.75, 1.22));
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, close) * rand(isCalm ? 0.994 : 0.989, 0.998)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.003, isCalm ? 1.008 : 1.015), floorP, ceilP);
+                        vol = Math.round(volRef * rand(0.76, 1.18));
                     } else {
-                        const pct = rand(-0.024, -0.009);
+                        const pct = isCalm ? rand(-0.0090, -0.0025) : rand(-0.023, -0.008);
                         close = clampToLimit(Math.max(safeFloor, prev.c * (1 + pct)), floorP, ceilP);
-                        low = clampToLimit(Math.max(safeFloor * 0.998, Math.min(open, close) * rand(0.988, 0.996)), floorP, ceilP);
-                        high = clampToLimit(Math.max(open, close) * rand(1.005, 1.016), floorP, ceilP);
-                        vol = Math.round(Math.min(prev.v * rand(0.65, 0.88), baseVol * rand(0.55, 0.92)));
+                        low = clampToLimit(Math.max(safeFloor, Math.min(open, close) * rand(isCalm ? 0.994 : 0.989, 0.998)), floorP, ceilP);
+                        high = clampToLimit(Math.max(open, close) * rand(1.003, isCalm ? 1.008 : 1.015), floorP, ceilP);
+                        vol = dryVol(true, 0.56, 0.86);
                     }
                 }
             }
         }
 
-        // Enforce OHLC consistency within HOSE +-7% daily limits (preserve tight base contraction)
+        // Initial OHLC clamp before O(1) Candle Microstructure Shape Stylizer
+        const lowFloorGuard = Math.max(floorP, guardLowFloor);
+        open = clampToLimit(Math.max(lowFloorGuard, open), floorP, ceilP);
+        close = clampToLimit(Math.max(lowFloorGuard, close), floorP, ceilP);
+        high = clampToLimit(Math.max(high, open, close), floorP, ceilP);
+        low = clampToLimit(Math.max(lowFloorGuard, Math.min(low, open, close)), floorP, ceilP);
+
+        // O(1) Candle Shape Stylizer: keeps O (overnight gap), C & V invariant where possible while unlocking realistic Marubozu, Hammer, Shooting Star & Doji shapes
+        // O(1) amplitude calibration: general (non-FSM-critical) bars are calibrated to the selected sector profile.
+        // Critical bars (limit locks, FTD, distribution, Day 1, true gaps) are never touched, so every FSM guarantee is preserved.
+        if (limitMode === 0 && !skipShapeStyle && !preserveTrueGap && !mustKeepVolAbovePrev && !preserveUpperHalfClose && !isWeakFtdBar) {
+            const wickK = isCalm ? prof.wickCalm : (isShock ? prof.wickShock : prof.wickHot);
+            const topPlan = Math.max(open, close);
+            const botPlan = Math.min(open, close);
+            const upWick = Math.max(0, high - topPlan);
+            const loWick = Math.max(0, botPlan - low);
+            const closeSign = close > prev.c ? 1 : (close < prev.c ? -1 : 0);
+            // Slow price-level regulator (log mean reversion toward profile anchor) so long sessions neither sink to the 4.00 floor nor run away
+            const levelDrift = Math.max(-0.0028, Math.min(prof.levelUp || 0.0048, prof.drift + prof.revert * Math.log(prof.anchor / prev.c)));
+            const svK = Math.exp(dir.volState - prof.svNorm);
+            let move = close - prev.c;
+            if (move >= 0) {
+                move *= (isCalm ? prof.bodyUpCalm : (isShock ? prof.bodyUpShock : prof.bodyUpHot)) * svK;
+            } else {
+                // Down bars: calibrate amplitude and soften extreme left tail per profile
+                move *= (isCalm ? prof.bodyDnCalm : (isShock ? prof.bodyDnShock : prof.bodyDnHot)) * svK;
+                const softAbs = prev.c * prof.dnSoft;
+                if (-move > softAbs) move = -(softAbs + (-move - softAbs) * prof.dnSoftK);
+            }
+            // Small down bars occasionally print as small up bars based on profile up-day ratio
+            if (move < 0 && -move < prev.c * 0.004 && Math.random() < prof.flip) move = -move * 0.7;
+            // Run breaker: very long same-direction close streaks get interrupted by a small counter-move
+            let streak = 0;
+            const streakDir = prev.c > bars[prevIdx - 1].c ? 1 : (prev.c < bars[prevIdx - 1].c ? -1 : 0);
+            if (streakDir !== 0) {
+                streak = 1;
+                for (let k = prevIdx - 1; k >= 1 && streak < 14; k--) {
+                    const d = bars[k].c - bars[k - 1].c;
+                    if ((d > 0 ? 1 : (d < 0 ? -1 : 0)) !== streakDir) break;
+                    streak++;
+                }
+                if (streak >= AMP_STREAK_MIN && move * streakDir > 0 && Math.random() < AMP_STREAK_P * (streak - AMP_STREAK_MIN + 1)) {
+                    move = -streakDir * Math.max(prev.c * 0.002, Math.abs(move) * 0.5);
+                }
+            }
+            let c2 = clampToLimit(prev.c + move + prev.c * levelDrift, floorP, ceilP);
+            if (c2 === prev.c && closeSign !== 0) {
+                // never let compression collapse a moving bar into a flat close
+                const nudged = roundPrice(prev.c + closeSign * 0.05);
+                if (nudged <= ceilP && nudged >= Math.max(floorP, lowFloorGuard)) c2 = nudged;
+                else c2 = close;
+            }
+            // Real HOSE stocks close unchanged on ~6% of sessions; allow a one-tick move to print as a flat close (never inside a trade, so PP3 stays untouched)
+            if (prof.flatProb && !meta.inTrade && c2 !== prev.c && Math.abs(c2 - prev.c) <= 0.0501 && prev.c >= lowFloorGuard && Math.random() < prof.flatProb) c2 = prev.c;
+            if (c2 < lowFloorGuard) c2 = close;
+            close = c2;
+            const topNew = Math.max(open, close);
+            const botNew = Math.min(open, close);
+            high = clampToLimit(topNew + upWick * wickK * svK, floorP, ceilP);
+            low = clampToLimit(Math.max(lowFloorGuard, botNew - loWick * wickK * svK), floorP, ceilP);
+        }
+
+        let hasExplicitShape = preserveTrueGap;
+        if (limitMode === 0 && !skipShapeStyle && !preserveTrueGap) {
+            let styleLowFloor = lowFloorGuard;
+            if (!meta.inTrade && !(meta.activeDay1Bar >= 0 && !meta.daTungThungDay) && dir.phase === 'DOWNTREND' && dir.phaseBarsLeft > 0) {
+                const dtRefLow = computeCurrentRefLow(bars, prevIdx, meta.lastSellBar);
+                if (close > dtRefLow + 0.05) {
+                    styleLowFloor = Math.max(styleLowFloor, roundPrice(dtRefLow + 0.05));
+                }
+            }
+
+            const bodyAbs = Math.abs(close - open);
+            const marubozuMinBody = Math.max(0.15, prev.c * (isCalm ? 0.0065 : 0.0095));
+            const smallBodyGate = Math.max(0.10, prev.c * (isCalm ? 0.0045 : 0.0085) * (prof.smallBodyScale || 1.0));
+            const shapeRoll = Math.random();
+
+            if (bodyAbs >= marubozuMinBody && shapeRoll < prof.maruCut) {
+                // Marubozu / Close-at-extreme only on visibly meaningful bodies (never collapses 1-tick bars!)
+                hasExplicitShape = true;
+                if (close > open) {
+                    high = close;
+                    low = Math.random() < 0.45
+                        ? open
+                        : clampToLimit(Math.max(styleLowFloor, open - Math.min(0.05, (close - open) * 0.10)), floorP, ceilP);
+                } else {
+                    low = Math.max(styleLowFloor, close);
+                    high = Math.random() < 0.45
+                        ? open
+                        : clampToLimit(open + Math.min(0.05, (open - close) * 0.10), floorP, ceilP);
+                }
+            } else if (bodyAbs <= smallBodyGate && shapeRoll < prof.hammerCut) {
+                const baseTop = Math.max(open, close);
+                const baseBot = Math.min(open, close);
+                const minWick = Math.max(0.10, bodyAbs * 2.0, prev.c * (isCalm ? 0.0050 : 0.0085));
+                const maxWick = Math.max(minWick + 0.05, prev.c * (isCalm ? 0.0105 : 0.0185));
+                const candLow = clampToLimit(Math.max(styleLowFloor, baseBot - rand(minWick, maxWick)), floorP, ceilP);
+                if (baseBot - candLow >= Math.max(0.10, bodyAbs * 1.6)) {
+                    hasExplicitShape = true;
+                    low = candLow;
+                    high = clampToLimit(baseTop + (Math.random() < 0.65 ? 0 : 0.05), floorP, ceilP);
+                }
+            } else if (!preserveUpperHalfClose && bodyAbs <= smallBodyGate && shapeRoll < prof.shootCut) {
+                const baseTop = Math.max(open, close);
+                const baseBot = Math.min(open, close);
+                const minWick = Math.max(0.10, bodyAbs * 2.0, prev.c * (isCalm ? 0.0050 : 0.0085));
+                const maxWick = Math.max(minWick + 0.05, prev.c * (isCalm ? 0.0105 : 0.0185));
+                const candHigh = clampToLimit(baseTop + rand(minWick, maxWick), floorP, ceilP);
+                if (candHigh - baseTop >= Math.max(0.10, bodyAbs * 1.6)) {
+                    hasExplicitShape = true;
+                    high = candHigh;
+                    low = clampToLimit(Math.max(styleLowFloor, baseBot - (Math.random() < 0.65 ? 0 : 0.05)), floorP, ceilP);
+                }
+            } else if (bodyAbs <= 0.05 && shapeRoll < prof.dojiCut) {
+                hasExplicitShape = true;
+                const halfW = Math.max(0.10, prev.c * rand(0.004, isCalm ? 0.008 : 0.013));
+                low = clampToLimit(Math.max(styleLowFloor, Math.min(open, close) - halfW), floorP, ceilP);
+                high = clampToLimit(Math.max(open, close) + halfW, floorP, ceilP);
+            } else if (!preserveUpperHalfClose && close < open && close >= styleLowFloor && prof.closeEqLowExtra > 0 && Math.random() < prof.closeEqLowExtra) {
+                hasExplicitShape = true;
+                low = close;
+            }
+        }
+
+        // Keep a share of non-critical large gaps as true (unfilled) gaps, as in VNINDEX (~35% of |gap| >= 1% sessions)
+        if (limitMode === 0 && !skipShapeStyle && !preserveTrueGap && !mustKeepVolAbovePrev && !preserveUpperHalfClose && !isWeakFtdBar && Math.random() < AMP_TRUEGAP) {
+            if (open >= prev.h + 0.05 && close >= prev.h + 0.05) {
+                low = Math.max(low, roundPrice(prev.h + 0.05));
+                if (low > Math.min(open, close)) low = Math.min(open, close);
+                preserveTrueGap = low > prev.h;
+            } else if (open <= prev.l - 0.05 && close <= prev.l - 0.05) {
+                high = Math.min(high, roundPrice(prev.l - 0.05));
+                if (high < Math.max(open, close)) high = Math.max(open, close);
+                preserveTrueGap = high < prev.l;
+            }
+        }
+
+        // Enforce final OHLC consistency within HOSE +-7% daily limits
         open = clampToLimit(open, floorP, ceilP);
         close = clampToLimit(close, floorP, ceilP);
         high = clampToLimit(Math.max(high, open, close), floorP, ceilP);
         low = clampToLimit(Math.min(low, open, close), floorP, ceilP);
 
+        // Eliminate unnatural 1-price-level bars (H === L) on normal non-limit sessions
+        if (limitMode === 0 && high <= low + 1e-9) {
+            if (!preserveUpperHalfClose && roundPrice(high + 0.05) <= ceilP) {
+                high = roundPrice(high + 0.05);
+            } else if (roundPrice(low - 0.05) >= lowFloorGuard) {
+                low = roundPrice(low - 0.05);
+            }
+        }
+
+        // Tick-size realism: at low prices a 0.05 tick is a large share of the price, so 1-2 tick bars would be far more common than in VNINDEX
+        // (VNINDEX: only 0.8% of sessions have a range <= 0.35%). Widen such non-critical bars to ~2 ticks / 0.45% of price.
+        if (limitMode === 0 && !skipShapeStyle && !isWeakFtdBar && !preserveTrueGap && Math.random() < 0.88) {
+            const minSpan = Math.max(0.10, prev.c * 0.0045);
+            let preferUp = !preserveUpperHalfClose && Math.random() < 0.5;
+            for (let n = 0; n < 4 && high - low < minSpan - 1e-9; n++) {
+                const upOk = !preserveUpperHalfClose && roundPrice(high + 0.05) <= ceilP;
+                const dnOk = roundPrice(low - 0.05) >= Math.max(floorP, lowFloorGuard);
+                if (upOk && (preferUp || !dnOk)) high = roundPrice(high + 0.05);
+                else if (dnOk) low = roundPrice(low - 0.05);
+                else if (upOk) high = roundPrice(high + 0.05);
+                else break;
+                preferUp = !preferUp;
+            }
+        }
+
         const absCloseMovePct = Math.abs(close - prev.c) / prev.c;
-        const minIntradaySpan = Math.max(0.15, prev.c * 0.018);
-        if (limitMode === 0 && !isTightBase && absCloseMovePct >= 0.012 && (high - low) < minIntradaySpan) {
+        const minMoveGate = isCalm ? 0.008 : 0.011;
+        const minIntradaySpan = isCalm ? Math.max(0.10, prev.c * 0.0060) : Math.max(0.12, prev.c * 0.0110);
+        if (limitMode === 0 && !isTightBase && !hasExplicitShape && absCloseMovePct >= minMoveGate && (high - low) < minIntradaySpan) {
             const need = minIntradaySpan - (high - low);
-            const lowFloor = Math.max(floorP, guardLowFloor);
-            const targetLow = clampToLimit(Math.max(lowFloor, low - need * 0.5), floorP, ceilP);
+            const targetLow = clampToLimit(Math.max(lowFloorGuard, low - need * 0.5), floorP, ceilP);
             low = Math.min(low, targetLow);
             let targetHigh = clampToLimit(high + (minIntradaySpan - (high - low)), floorP, ceilP);
             if (preserveUpperHalfClose && targetHigh >= 2 * close - low) {
@@ -1295,7 +2146,82 @@ document.addEventListener('DOMContentLoaded', function () {
             high = Math.max(high, targetHigh);
         }
 
-        vol = Math.max(500000, Math.round(vol));
+        // Strict Volume <-> Price Effort-vs-Result Reconciliation (prevents high-vol tiny-range / 1-tick mismatch & extreme jumps)
+        if (!mustKeepVolAbovePrev && limitMode === 0) {
+            const maxNonEventVol = Math.min(maxBarVolCap, Math.round(prev.v * 2.65));
+            if (vol > maxNonEventVol) vol = maxNonEventVol;
+        }
+        const curSpan = high - low;
+        const curRngPct = curSpan / prev.c;
+        const curVolMaRatio = maV20 > 0 ? (vol / maV20) : 1.0;
+
+        if (limitMode === 0 && curVolMaRatio >= 1.15) {
+            const reqRngPct = curVolMaRatio >= 1.45
+                ? (isCalm ? 0.0095 : 0.0125)
+                : (isCalm ? 0.0070 : 0.0095);
+            const reqAbs = curVolMaRatio >= 1.45 ? 0.20 : 0.15;
+            const reqSpan = Math.max(reqAbs, prev.c * reqRngPct);
+
+            if (curSpan < reqSpan) {
+                if (mustKeepVolAbovePrev && !preserveTrueGap) {
+                    // FSM-critical high-volume bar (FTD / PP / breakdown): widen intraday range to match volume effort
+                    let lowRoomFloor = lowFloorGuard;
+                    if (!meta.inTrade && !(meta.activeDay1Bar >= 0 && !meta.daTungThungDay)) {
+                        const curRef = computeCurrentRefLow(bars, prevIdx, meta.lastSellBar);
+                        if (low > curRef + 0.05) lowRoomFloor = Math.max(lowRoomFloor, roundPrice(curRef + 0.05));
+                    }
+                    const deficit = reqSpan - curSpan;
+                    if (isWeakFtdBar && close >= prev.c * 1.02) {
+                        // Weak FTD with >= 2% close: expand upper wick so PriceThrust remains 0
+                        high = clampToLimit(high + deficit, floorP, ceilP);
+                    } else if (preserveUpperHalfClose) {
+                        const newLow = clampToLimit(Math.max(lowRoomFloor, low - deficit * 0.75), floorP, ceilP);
+                        low = Math.min(low, newLow);
+                        const rem = reqSpan - (high - low);
+                        if (rem > 0) {
+                            const maxH = clampToLimit(2 * close - low - 0.05, floorP, ceilP);
+                            if (maxH > high) high = Math.min(maxH, clampToLimit(high + rem, floorP, ceilP));
+                        }
+                    } else {
+                        const downShare = close < open ? 0.35 : 0.55;
+                        const newLow = clampToLimit(Math.max(lowRoomFloor, low - deficit * downShare), floorP, ceilP);
+                        low = Math.min(low, newLow);
+                        const rem = reqSpan - (high - low);
+                        if (rem > 0) {
+                            high = clampToLimit(high + rem, floorP, ceilP);
+                        }
+                    }
+                } else if (!mustKeepVolAbovePrev) {
+                    // Regular bar with narrow price movement: scale volume down to match quiet price action
+                    const matchedMult = Math.min(1.10, 0.62 + curRngPct * 42);
+                    vol = Math.round(Math.min(vol, maV20 * matchedMult));
+                }
+            }
+        }
+
+        // Extra guard: any non-FSM tiny bar (<= 1 tick or < 0.60% range) cannot print elevated volume (> 0.94 * MA_V20)
+        if (!mustKeepVolAbovePrev && limitMode === 0 && ((high - low) <= 0.0501 || (high - low) / prev.c < 0.0060)) {
+            vol = Math.round(Math.min(vol, maV20 * rand(0.64, 0.92)));
+        }
+
+        // Keep floor above realistic market minimum (~0.45x MA_V20 & anchored to effBaseVol) unless strictly avoiding accidental PP/FTD
+        const absMinVol = Math.max(minVolAbs, Math.round(Math.max(effBaseVol * 0.42, maV20 * 0.45)));
+        if (vol < absMinVol) {
+            if (prev.v >= absMinVol && close < prev.c * 0.998 && meta.inTrade && !mustKeepVolAbovePrev) {
+                vol = Math.max(minVolAbs, Math.min(prev.v - 1000, absMinVol));
+            } else if (!mustKeepVolAbovePrev && !(close >= prev.c * 1.014 && !meta.inTrade && meta.activeDay1Bar >= 0)) {
+                vol = absMinVol;
+            }
+        }
+
+        // Guard: a bar inside an active Day 1 window that is NOT the planned FTD must never print FTD-grade volume on a >= +1.5% close
+        // (amplitude calibration / drift can lift an intermediate close over the threshold after the branch-level volume guard ran)
+        if (!meta.inTrade && meta.activeDay1Bar >= 0 && !meta.daTungThungDay && !mustKeepVolAbovePrev && limitMode === 0 && close >= prev.c * 1.0148) {
+            const safeVolCap = Math.floor(Math.min(prev.v, maV20) * 0.97);
+            if (vol > safeVolCap) vol = safeVolCap;
+        }
+
+        vol = Math.max(minVolAbs, Math.round(vol));
 
         return {
             o: open,
@@ -1310,9 +2236,9 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     function generateWarmupHistory() {
-        const dir = createDirector();
-        // Start price strictly in 10..20
-        const startPrice = roundPrice(rand(12.0, 18.0));
+        const dir = createDirector(state.profile);
+        const prof = dir.profile;
+        const startPrice = roundPrice(rand(prof.startMin, prof.startMax));
         const bars = [];
         let p = startPrice;
         let v = Math.round(dir.baseVol * rand(0.8, 1.2));
@@ -1336,28 +2262,60 @@ document.addEventListener('DOMContentLoaded', function () {
             sig = ftdEngine.appendBar(nextBar);
         }
 
-        // Normalize all warmup bars so the last bar's price is strictly in [10.00, 20.00]
+        // Normalize all warmup bars so the last bar's price is strictly in [prof.normMin, prof.normMax]
         const lastClose = bars[bars.length - 1].c;
-        if (lastClose < 10.0 || lastClose > 20.0) {
-            const targetStart = rand(11.5, 18.5);
+        if (lastClose < prof.normMin || lastClose > prof.normMax) {
+            const targetStart = rand(prof.startMin, prof.startMax);
             const scale = targetStart / lastClose;
+            let volWinSum = 0;
             for (let i = 0; i < bars.length; i++) {
                 bars[i].o = roundPrice(bars[i].o * scale);
                 bars[i].h = roundPrice(bars[i].h * scale);
                 bars[i].l = roundPrice(bars[i].l * scale);
                 bars[i].c = roundPrice(bars[i].c * scale);
+                volWinSum += bars[i].v;
+                if (i >= 20) volWinSum -= bars[i - 20].v;
+                const localMaV = volWinSum / Math.min(20, i + 1);
+
                 if (i > 0) {
-                    const fP = calcFloorPrice(bars[i - 1].c);
-                    const cP = calcCeilPrice(bars[i - 1].c);
+                    const prevC = bars[i - 1].c;
+                    const fP = calcFloorPrice(prevC);
+                    const cP = calcCeilPrice(prevC);
                     bars[i].o = clampToLimit(bars[i].o, fP, cP);
                     bars[i].c = clampToLimit(bars[i].c, fP, cP);
                     bars[i].h = clampToLimit(Math.max(bars[i].h, bars[i].o, bars[i].c), fP, cP);
                     bars[i].l = clampToLimit(Math.min(bars[i].l, bars[i].o, bars[i].c), fP, cP);
+                    const isLimitBar = (bars[i].c === cP || bars[i].c === fP);
+                    // Prevent scale quantization from collapsing bars into 1 price level (H === L) or high-vol 1-tick dots
+                    if (!isLimitBar) {
+                        if (bars[i].h <= bars[i].l + 1e-9) {
+                            if (roundPrice(bars[i].h + 0.05) <= cP) bars[i].h = roundPrice(bars[i].h + 0.05);
+                            else if (roundPrice(bars[i].l - 0.05) >= fP) bars[i].l = roundPrice(bars[i].l - 0.05);
+                        }
+                        if (bars[i].v > localMaV * 1.15 && ((bars[i].h - bars[i].l) <= 0.0501 || (bars[i].h - bars[i].l) / prevC < 0.0075)) {
+                            const needSpan = Math.max(0.15, prevC * 0.0085);
+                            const deficit = needSpan - (bars[i].h - bars[i].l);
+                            bars[i].h = clampToLimit(bars[i].h + deficit * 0.5, fP, cP);
+                            bars[i].l = clampToLimit(bars[i].l - deficit * 0.5, fP, cP);
+                            if ((bars[i].h - bars[i].l) <= 0.0501) {
+                                bars[i].v = Math.max(prof.minVolAbs, Math.round(localMaV * rand(0.68, 0.92)));
+                            }
+                        }
+                    }
                 } else {
                     bars[i].h = roundPrice(Math.max(bars[i].h, bars[i].o, bars[i].c));
                     bars[i].l = roundPrice(Math.min(bars[i].l, bars[i].o, bars[i].c));
+                    if (bars[i].h <= bars[i].l + 1e-9) bars[i].h = roundPrice(bars[i].h + 0.05);
                 }
             }
+            if (dir.driftAnchor > 0) dir.driftAnchor = roundPrice(dir.driftAnchor * scale);
+            if (dir.entryClose > 0) dir.entryClose = roundPrice(dir.entryClose * scale);
+            if (dir.legBase > 0) dir.legBase = roundPrice(dir.legBase * scale);
+            if (dir.legPeak > 0) dir.legPeak = roundPrice(dir.legPeak * scale);
+            if (dir.shakeTarget > 0) dir.shakeTarget = roundPrice(dir.shakeTarget * scale);
+            if (dir.baseRef > 0) dir.baseRef = roundPrice(dir.baseRef * scale);
+            if (dir.chopAnchor > 0) dir.chopAnchor = roundPrice(dir.chopAnchor * scale);
+            if (dir.chopCap > 0) dir.chopCap = roundPrice(dir.chopCap * scale);
             sig = ftdEngine.rebuild(bars);
         }
 
@@ -1383,6 +2341,8 @@ document.addEventListener('DOMContentLoaded', function () {
         // Keep internal buffer bounded to MAX_BARS (enough for all indicators + FSM history, while chart renders max 50)
         if (state.bars.length > MAX_BARS) {
             state.bars.shift();
+            // Buffer indices move left by one, so keep the director's handled-sell index aligned with signals.meta.lastSellBar
+            if (state.director.lastHandledSellBar > -9000) state.director.lastHandledSellBar--;
             state.signals = ftdEngine.rebuild(state.bars);
         } else {
             state.signals = ftdEngine.appendBar(liveBar);
@@ -1408,7 +2368,7 @@ document.addEventListener('DOMContentLoaded', function () {
             startNewLiveCandle();
             updateAccountUI();
         } else {
-            // Fast, high-energy random walk guided toward target path within HOSE +-7% limits
+            // Fast, high-energy random walk guided toward target path within planned [plan.l, plan.h] & HOSE +-7% limits
             let waypoint = plan.c;
             if (progress < 0.26) {
                 waypoint = (plan.c >= plan.o) ? plan.l : plan.h;
@@ -1416,7 +2376,7 @@ document.addEventListener('DOMContentLoaded', function () {
                 waypoint = (plan.c >= plan.o) ? plan.h : plan.l;
             }
             const prevLiveC = bar.c;
-            const range = Math.max(0.10, plan.h - plan.l);
+            const range = Math.max(0.05, plan.h - plan.l);
             let pull;
             let jitter;
             if (progress >= 0.75) {
@@ -1433,8 +2393,8 @@ document.addEventListener('DOMContentLoaded', function () {
                 jitter = rand(-0.26, 0.26) * range * (1 - progress * 0.55);
             }
 
-            const minBound = Math.max(plan.floorP, plan.l * 0.996);
-            const maxBound = Math.min(plan.ceilP, plan.h * 1.004);
+            const minBound = Math.max(plan.floorP, plan.l);
+            const maxBound = Math.min(plan.ceilP, plan.h);
             let nextC = clampToLimit(bar.c + pull + jitter, plan.floorP, plan.ceilP);
             nextC = clampToLimit(Math.max(minBound, Math.min(maxBound, nextC)), plan.floorP, plan.ceilP);
 
@@ -2047,13 +3007,14 @@ document.addEventListener('DOMContentLoaded', function () {
         navInput.disabled = true;
         startBtn.disabled = true;
         buyBtn.disabled = false;
+        profileButtons.forEach(function (b) { b.disabled = true; });
 
         generateWarmupHistory();
         startNewLiveCandle();
         updateAccountUI();
         updateStatusPills();
         renderChart();
-        setFeedback('Game đã bắt đầu (' + state.candleSeconds + 's/nến)! Giá khởi điểm: ' + getCurrentPrice().toFixed(2), 'ok');
+        setFeedback('Game đã bắt đầu [' + getProfileConfig(state.profile).label + '] (' + state.candleSeconds + 's/nến)! Giá khởi điểm: ' + getCurrentPrice().toFixed(2), 'ok');
 
         resumeLoop();
     }
@@ -2079,11 +3040,12 @@ document.addEventListener('DOMContentLoaded', function () {
         navInput.disabled = false;
         startBtn.disabled = false;
         buyBtn.disabled = true;
+        profileButtons.forEach(function (b) { b.disabled = false; });
 
         updateAccountUI();
         updateStatusPills();
         renderChart();
-        setFeedback('Đã reset. Chọn 15s/30s, nhập NAV và bấm Start để chơi ván mới.');
+        setFeedback('Đã reset. Chọn nhóm cổ phiếu, 15s/30s, nhập NAV và bấm Start để chơi ván mới.');
     }
 
     function onBuy() {
@@ -2189,6 +3151,20 @@ document.addEventListener('DOMContentLoaded', function () {
     }
 
     /* ===================== EVENTS ===================== */
+    profileButtons.forEach(function (btn) {
+        btn.addEventListener('click', function () {
+            if (state.running) return;
+            const key = btn.dataset.profile;
+            if (!STOCK_PROFILES[key]) return;
+            state.profile = key;
+            profileButtons.forEach(function (b) {
+                const active = b === btn;
+                b.classList.toggle('is-active', active);
+                b.setAttribute('aria-pressed', active ? 'true' : 'false');
+            });
+            setFeedback('Đã chọn nhóm ' + STOCK_PROFILES[key].label + '. Bấm Start để bắt đầu.');
+        });
+    });
     if (speedGroup) {
         speedGroup.addEventListener('click', function () {
             if (state.running) return;

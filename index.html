@@ -788,15 +788,53 @@
         gap: 10px;
     }
     .stock-top-bar {
-        display: grid;
-        grid-template-columns: 1fr auto 1fr;
-        align-items: center;
+        display: flex;
+        flex-direction: column;
         gap: 8px;
         background: #fff;
         color: #1b2437;
         padding: 8px 12px;
         border-radius: 10px;
         border: 1px solid #d2dae7;
+    }
+    .stock-profile-group {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 6px;
+        width: 100%;
+        box-sizing: border-box;
+    }
+    .stock-profile-btn {
+        width: 100%;
+        height: 34px;
+        padding: 0 10px;
+        font-size: 13px;
+        font-weight: bold;
+        border: 1px solid #cbd3e2;
+        border-radius: 7px;
+        background: #eef2f7;
+        color: #3b4659;
+        cursor: pointer;
+        transition: background 0.15s ease, color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+    }
+    .stock-profile-btn:hover:not(:disabled):not(.is-active) {
+        background: #e1e8f3;
+    }
+    .stock-profile-btn.is-active {
+        background: #1a73e8;
+        border-color: #1a73e8;
+        color: #fff;
+    }
+    .stock-profile-btn:disabled {
+        opacity: 0.5;
+        cursor: not-allowed;
+    }
+    .stock-top-controls {
+        display: grid;
+        grid-template-columns: 1fr auto 1fr;
+        align-items: center;
+        gap: 8px;
+        width: 100%;
     }
     .stock-top-actions {
         display: flex;
@@ -1141,11 +1179,26 @@
         }
         .stock-top-bar {
             padding: 6px 8px;
+            gap: 6px;
+        }
+        .stock-profile-group {
             gap: 5px;
+        }
+        .stock-profile-btn {
+            height: 30px;
+            font-size: 12px;
+            padding: 0 6px;
+        }
+        .stock-top-controls {
+            grid-template-columns: auto 1fr auto;
+            gap: 4px;
+        }
+        .stock-top-actions {
+            gap: 4px;
         }
         .stock-btn-start,
         .stock-btn-reset {
-            width: 66px;
+            width: 64px;
             height: 30px;
             font-size: 12px;
             padding: 0 6px;
@@ -1155,6 +1208,9 @@
             height: 24px;
             padding: 0 6px;
             font-size: 11px;
+        }
+        .stock-status-pills {
+            gap: 4px;
         }
         .stock-pill {
             height: 26px;
@@ -1239,8 +1295,27 @@
             font-size: 11px;
         }
     }
-    @media (max-width: 420px) {
-        .stock-top-bar {
+    @media (max-width: 405px) {
+        .stock-btn-start,
+        .stock-btn-reset {
+            width: 58px;
+            font-size: 11px;
+            padding: 0 4px;
+        }
+        .stock-speed-btn {
+            min-width: 32px;
+            padding: 0 4px;
+        }
+        #stock-pp-pill {
+            width: 40px;
+        }
+        #stock-ftd-pill {
+            width: 96px;
+            font-size: 10.5px;
+        }
+    }
+    @media (max-width: 374px) {
+        .stock-top-controls {
             grid-template-columns: auto 1fr;
             row-gap: 6px;
         }
@@ -1262,6 +1337,7 @@
             flex: 1 1 auto;
             max-width: 160px;
             padding: 0 8px;
+            font-size: 11px;
         }
     }
     @media (max-width: 390px) {
@@ -1324,20 +1400,28 @@
     <section id="panel-stock" class="app-panel" role="tabpanel" aria-labelledby="tab-btn-stock" hidden>
         <div class="stock-wrap">
             <div class="stock-top-bar">
-                <div class="stock-top-actions">
-                    <button type="button" id="stock-start-btn" class="stock-btn stock-btn-start">&#9654; Start</button>
-                    <button type="button" id="stock-reset-btn" class="stock-btn stock-btn-reset">&#8634; Reset</button>
+                <div id="stock-profile-group" class="stock-profile-group" role="group" aria-label="Chọn nhóm cổ phiếu">
+                    <button type="button" class="stock-profile-btn is-active" data-profile="BANK" aria-pressed="true">Bank</button>
+                    <button type="button" class="stock-profile-btn" data-profile="THEP" aria-pressed="false">Thép</button>
+                    <button type="button" class="stock-profile-btn" data-profile="CHUNG" aria-pressed="false">Chứng</button>
                 </div>
-                <div class="stock-top-center">
-                    <div id="stock-speed-group" class="stock-speed-group" role="group" aria-label="Tốc độ nến">
-                        <button type="button" class="stock-speed-btn is-active" data-sec="15" aria-pressed="true">15s</button>
-                        <button type="button" class="stock-speed-btn" data-sec="30" aria-pressed="false">30s</button>
+
+                <div class="stock-top-controls">
+                    <div class="stock-top-actions">
+                        <button type="button" id="stock-start-btn" class="stock-btn stock-btn-start">&#9654; Start</button>
+                        <button type="button" id="stock-reset-btn" class="stock-btn stock-btn-reset">&#8634; Reset</button>
                     </div>
-                    <span id="stock-timer-pill" class="stock-pill is-timer" hidden>00:15</span>
-                </div>
-                <div class="stock-status-pills">
-                    <span id="stock-pp-pill" class="stock-pill is-pp">PP: 0</span>
-                    <span id="stock-ftd-pill" class="stock-pill is-out">FTD: Chờ</span>
+                    <div class="stock-top-center">
+                        <div id="stock-speed-group" class="stock-speed-group" role="group" aria-label="Tốc độ nến">
+                            <button type="button" class="stock-speed-btn is-active" data-sec="15" aria-pressed="true">15s</button>
+                            <button type="button" class="stock-speed-btn" data-sec="30" aria-pressed="false">30s</button>
+                        </div>
+                        <span id="stock-timer-pill" class="stock-pill is-timer" hidden>00:15</span>
+                    </div>
+                    <div class="stock-status-pills">
+                        <span id="stock-pp-pill" class="stock-pill is-pp">PP: 0</span>
+                        <span id="stock-ftd-pill" class="stock-pill is-out">FTD: Chờ</span>
+                    </div>
                 </div>
             </div>
 
